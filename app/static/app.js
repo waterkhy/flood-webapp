@@ -156,6 +156,8 @@ function renderBasin() {
   $('#tcSel').onchange = e => { c.points.forEach(p => p.tc = Number(e.target.value)); dirty(); };
   $('#rmSel').onchange = e => { c.points.forEach(p => p.rm = Number(e.target.value)); dirty(); };
   $('#clarkSel').onchange = e => { c.clark = e.target.value; dirty(); };
+  $('#dtSel').value = String(c.dt || 10);
+  $('#dtSel').onchange = e => { c.dt = Number(e.target.value); dirty(); };
   $('#ttacChk').checked = !!c.ttac;
   $('#ttacChk').onchange = e => { c.ttac = e.target.checked; dirty(); };
   if (S.gis) renderGis();
@@ -280,12 +282,17 @@ function renderDash() {
   const inRange = v.specific >= lo && v.specific <= hi;
   const kp = [
     ['첨두홍수량', fmt(v.peak), '㎥/s', k ? `${b.name} ${fmt(v0.peak)} · ${sgn(pct(v.peak, v0.peak))}` : '비교 기준 지점', k && v.peak > v0.peak ? 'up' : ''],
-    ['임계지속기간', v.dur, '분', k ? `${b.name} ${v0.dur}분` : '10분 간격 검토', ''],
+    ['임계지속기간', v.dur, '분', k ? `${b.name} ${v0.dur}분` : `${r.dt}분 간격 검토`, ''],
     ['첨두 발생', v.tpeak, '분', k ? `${b.name} ${v0.tpeak}분` + (v.tpeak < v0.tpeak ? ` · ${v0.tpeak - v.tpeak}분 빨라짐` : '') : '임계지속기간 강우 시작 기준', k && v.tpeak < v0.tpeak ? 'up' : ''],
     ['비홍수량', fmt(v.specific, 1), '㎥/s/㎢', `적정범위 ${lo}~${hi} ${inRange ? '이내' : '밖'}`, inRange ? '' : 'ng', inRange ? '' : 'ng'],
     ['통수능 수심', ch ? fmt(ch.depth, 3) : '-', 'm', ch ? `허용 ${fmt(ch.allow_depth)} m` + (ch.freeboard != null ? ` (여유고 ${fmt(ch.freeboard)})` : ` (${ch.criterion})`) : '', ''],
     ['통수능 판정', ch ? (ch.ok ? 'O.K' : 'N.G') : '-', '', ch ? (ch.depth == null ? ch.note : `Q/Qa = ${fmt(ch.ratio)} · ${ch.regime} Fr ${fmt(ch.froude)}`) : '', ch && !ch.ok ? 'ng' : '', ch ? (ch.ok ? 'ok' : 'ng') : ''],
   ];
+  // 실무지침 p.146 Clark 제한조건 미충족은 계산을 멈추지 않고 경고로 보여 준다
+  const w = r.warnings || [];
+  $('#warnBox').hidden = !w.length;
+  $('#warnBox').innerHTML = w.length ? `<b>⚠ 경고 ${w.length}건 (계산은 진행됨)</b><ul>${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  $('#critCap').textContent = `지속기간 ${r.durations[0]}~1440분, ${r.dt}분 간격 · 첨두홍수량이 최대인 지속기간`;
   $('#kpis').innerHTML = kp.map(([lb, val, u, s, sc, vc]) =>
     `<div class="kpi"><span class="lb">${lb}</span><span class="v ${vc || ''}">${val}<small>${u}</small></span><span class="s ${sc}">${esc(s)}</span></div>`).join('');
 
@@ -309,13 +316,13 @@ function plotHydro(r, T, k) {
   const tr = r.points.map((p, i) => ({x: h.t, y: h.q[i], name: `${p.name} (${p.byT[Ts].dur}분)`, mode: 'lines',
     line: {color: color(i), width: i === k ? 3 : 1.8}, hovertemplate: '%{y:.3f} ㎥/s'}));
   const rain = r.rain[Ts][k];
-  tr.push({x: rain.map((_, i) => (i + 1.5) * 10), y: rain, type: 'bar', name: `강우 (${r.points[k].name})`, yaxis: 'y2',
-    marker: {color: 'rgba(141,179,226,.55)'}, width: 8, hovertemplate: '%{y:.2f} mm'});
+  tr.push({x: rain.map((_, i) => (i + 1.5) * r.dt), y: rain, type: 'bar', name: `강우 (${r.points[k].name})`, yaxis: 'y2',
+    marker: {color: 'rgba(141,179,226,.55)'}, width: r.dt * 0.8, hovertemplate: `%{y:.2f} mm/${r.dt}분`});
   const qmax = Math.max(...h.q.flat()), rmax = Math.max(...rain);
   Plotly.react('hydroPlot', tr, LAYOUT({
     xaxis: AX('시간 (분)', {range: [0, tmax]}),
     yaxis: AX('유량 (㎥/s)', {range: [0, qmax * 1.4]}),
-    yaxis2: AX('강우 (mm/10분)', {overlaying: 'y', side: 'right', range: [rmax * 4.2, 0], showgrid: false, nticks: 3}),
+    yaxis2: AX(`강우 (mm/${r.dt}분)`, {overlaying: 'y', side: 'right', range: [rmax * 4.2, 0], showgrid: false, nticks: 3}),
     margin: {l: 52, r: 52, t: 8, b: 40}, bargap: 0,
   }), {displayModeBar: false, responsive: true});
   $('#hydroCap').textContent = `지점별 임계지속기간 강우 · 총우량 ${fmt(r.points[k].byT[Ts].rain_total, 1)} mm`;
@@ -336,8 +343,8 @@ function plotCrit(r, T, k) {
   const p = r.points[k];
   const tc = p.tc_hr * 60, kk = p.k_hr * 60, tc0 = p.tc_raw_hr * 60;
   $('#clarkChecks').innerHTML = [
-    [`Tc ≥ 1.03Δt (10.3분)`, r.ttac ? `Tc ${fmt(tc0, 1)} + 10 = ${fmt(tc, 1)}분` : `Tc ${fmt(tc, 1)}분`, p.checks.tc],
-    [`K ≥ 0.52Δt (5.2분)`, `K ${fmt(kk, 1)}분`, p.checks.k],
+    [`Tc ≥ 1.03Δt (${fmt(1.03 * r.dt, 1)}분)`, r.ttac ? `Tc ${fmt(tc0, 1)} + 10 = ${fmt(tc, 1)}분` : `Tc ${fmt(tc, 1)}분`, p.checks.tc],
+    [`K ≥ 0.52Δt (${fmt(0.52 * r.dt, 1)}분)`, `K ${fmt(kk, 1)}분`, p.checks.k],
   ].map(([c, v, ok]) => `<div class="check"><span>${esc(p.name)} · 실무지침 Clark 제한조건 ${c}</span><span><b>${v}</b><span class="badge ${ok ? 'ok' : 'ng'}">${ok ? 'O.K' : 'N.G'}</span></span></div>`).join('')
     + `<div class="check"><span>유속 L/Tc</span><span><b>${fmt(p.velocity, 2)} m/s</b></span></div>`
     + (!p.checks.tc && !r.ttac ? `<div class="check" style="color:var(--primary)">→ 유역 탭의 '시간-면적 곡선 도달시간 + 10분'(해설 (10)·(11))을 켜거나 계산간격을 줄이는 방법(해설 (3))이 지침의 대응입니다.</div>` : '')

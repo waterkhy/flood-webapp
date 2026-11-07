@@ -5,7 +5,8 @@
     -> 임계지속기간 동률 정밀검토 -> 빈도별 임계지속기간 단일 산정(HEC-1, 수문곡선 전체 출력)
 
 Windows 에서는 exe 를 바로, 그 밖(리눅스 서버)에서는 wine 으로 실행한다.
-계산간격은 10분 고정 (재해영향평가 실무지침: 임계지속기간 10분 간격 검토).
+계산간격 Δt 는 10분(기본) 또는 5분. clark-scs 는 4분 이하에서 멈춘다(2026-11-07 시험).
+Clark 제한조건(Tc ≥ 1.03Δt, K ≥ 0.52Δt)을 만족하지 않아도 계산은 하고 결과에 경고로 남긴다.
 """
 import os
 import re
@@ -16,8 +17,9 @@ import time
 
 BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bin')
 CLARK_EXES = {'2020': 'clark-scs.exe', '2025': 'clark-scs-2025.exe'}
-HOURS = list(range(1, 25))          # 10분 ~ 24시간
-DT = 10
+HOURS = list(range(1, 25))          # 시간 파일 01~24 (파일당 지속기간 60/Δt 개)
+DT = 10                              # 기본 계산간격(분)
+DT_CHOICES = (10, 5)
 AREA_ND = 6                          # DATA.DAT 면적 소수 자리 (㎢)
 TC_METHODS = {1: 'Kirpich', 2: 'Rziha', 3: 'Kraven(I)', 4: 'Kraven(II)', 5: '연속형 Kraven'}
 R_METHODS = {1: 'Sabol', 2: 'ALPHA', 3: 'Linsley'}
@@ -97,7 +99,10 @@ def normalize(case):
         clark = '2025' if neg else '2020'
     if clark not in CLARK_EXES:
         raise InputError(f'clark-scs 버전: auto / 2020 / 2025 ({clark})')
-    return {'title': str(case.get('title') or 'WebApp')[:30], 'freqs': freqs, 'base': base,
+    dt = int(_f(case.get('dt', DT), '계산간격(분)'))
+    if dt not in DT_CHOICES:
+        raise InputError(f'계산간격은 10분 또는 5분입니다 ({dt}분). clark-scs 는 4분 이하에서 실행되지 않습니다.')
+    return {'title': str(case.get('title') or 'WebApp')[:30], 'freqs': freqs, 'base': base, 'dt': dt,
             'ttac': bool(case.get('ttac')),
             'idf': {'kind': kind, 'split': split, 'rows': rows},
             'huff': {'quartile': q, 'coeffs': coeffs}, 'points': pts, 'clark': clark}
@@ -142,7 +147,7 @@ def build_data_dat(cfg):
     L = [_line(f'{cfg["title"]}', '사업명'),
          _line(str(len(pts)), '산정지점 갯수'),
          _line('1', '1=Clark, 2=S.C.S'),
-         _line(str(DT), '계산간격(DT,분)'),
+         _line(str(cfg['dt']), '계산간격(DT,분)'),
          _line(str(len(cfg['freqs'])), '산정빈도수'),
          _line(' '.join(f'{T:03d}' for T in cfg['freqs']), '산정빈도'),
          _line(str(cfg['freqs'].index(cfg['base']) + 1), '기준빈도'),
@@ -300,7 +305,9 @@ def resolve_ties(cfg, folder, res):
     work = os.path.join(folder, 'ties')
     os.makedirs(work, exist_ok=True)
     _copy(work, [('HEC1.EXE', 'HEC1.EXE')])
-    files = {(freqs[j], (d - 1) // 60 + 1) for (k, j), ds in need.items() for d in ds}
+    dt = cfg['dt']
+    per = 60 // dt
+    files = {(freqs[j], _slot(d, dt)[0]) for (k, j), ds in need.items() for d in ds}
     peaks = {}
     for T, h in sorted(files):
         name = f'{T:03d}-{h:02d}'
@@ -311,20 +318,25 @@ def resolve_ties(cfg, folder, res):
             f.write(sc)
         _exec('HEC1.EXE', work, name + '.dat')
         pk = _summary_peaks(os.path.join(work, name + '.OUT'))
-        if not pk or len(pk) < len(pts) * 6:
+        if not pk or len(pk) < len(pts) * per:
             return
         peaks[(T, h)] = [v / scale for v in pk]
     for (k, j), ds in sorted(need.items()):
         T = freqs[j]
         vals = {}
         for d in ds:
-            h = (d - 1) // 60 + 1
-            g = (d - (h - 1) * 60) // 10
-            vals[d] = peaks[(T, h)][k * 6 + g - 1]
+            h, g = _slot(d, dt)
+            vals[d] = peaks[(T, h)][k * per + g - 1]
         best = max(vals.values())
         pick = max(d for d in ds if best - vals[d] <= best * 1e-7)
         res['ties'].append({'point': pts[k]['name'], 'T': T, 'old': res['dur'][k][j], 'pick': pick})
         res['dur'][k][j] = pick
+
+
+def _slot(d, dt):
+    """지속기간 d(분) -> (시간 파일 번호 h, 그 파일 안의 순번 g). 파일 하나에 지속기간 60/Δt 개"""
+    h = (d - 1) // 60 + 1
+    return h, (d - (h - 1) * 60) // dt
 
 
 def _parse_run_dat(path):
@@ -356,14 +368,14 @@ def build_single_dat(cfg, folder, T, durs):
     names = [f'{p["id6"][:6]:>6}' for p in pts]
     L = [f'ID Project  {cfg["title"]} {T}yr', 'IM', 'IO     1       1']
     pgs, kks, it = [], [], None
+    per = 60 // cfg['dt']
     for k, d in enumerate(durs):
-        h = (d - 1) // 60 + 1
-        g = (d - (h - 1) * 60) // 10
+        h, g = _slot(d, cfg['dt'])
         it, gauges, blocks = _parse_run_dat(os.path.join(folder, f'{T:03d}-{h:02d}.dat'))
         pg = gauges[g]
         pgs += ['PG' + names[k] + pg[0][8:]] + pg[1:]
         kk = ['*', 'KK' + names[k]]
-        for l in blocks[k * 6][1:]:
+        for l in blocks[k * per][1:]:
             kk.append(l[:2] + names[k] if l.startswith(('PT', 'PR')) else l)
         kks += kk
     L.append(it)
@@ -373,7 +385,7 @@ def build_single_dat(cfg, folder, T, durs):
     return '\r\n'.join(L) + '\r\n'
 
 
-def read_hydrograph(out_path, npts):
+def read_hydrograph(out_path, npts, dt=DT):
     """HEC-1 OUT 의 VS 표 -> (시간[분], [지점별 유량]). flood_graphs.read_hydrograph 와 같은 시간축"""
     rows = {}
     pat = re.compile(r'^\s*(\d+)\s+\d+\s+[A-Z]{3}\s+\d{4}((?:\s+-?\d*\.\d+){%d})\s*$' % npts)
@@ -389,25 +401,25 @@ def read_hydrograph(out_path, npts):
     if not rows:
         raise InputError(f'수문곡선 표를 찾지 못했습니다: {os.path.basename(out_path)}')
     pers = sorted(rows)
-    times = [DT] + [(p + 1) * DT for p in pers]
+    times = [dt] + [(p + 1) * dt for p in pers]
     return times, [[0.0] + [rows[p][k] for p in pers] for k in range(npts)]
 
 
-def read_uc(folder, T, npts):
+def read_uc(folder, T, npts, dt=DT):
     """지점별 (Tc, K) 시간 - clark-scs 가 쓴 UC 카드"""
+    per = 60 // dt
     _it, _g, blocks = _parse_run_dat(os.path.join(folder, f'{T:03d}-01.dat'))
     res = []
     for k in range(npts):
-        uc = next((l for l in blocks[k * 6] if l.startswith('UC')), None)
+        uc = next((l for l in blocks[k * per] if l.startswith('UC')), None)
         v = [float(x) for x in uc[2:].split()] if uc else [None, None]
         res.append((v[0], v[1] if len(v) > 1 else None))
     return res
 
 
-def rain_series(folder, T, d, k):
-    """임계지속기간 강우 주상도(10분 강우량, mm) - 단일 산정 dat 의 PC 카드는 누가우량"""
-    h = (d - 1) // 60 + 1
-    g = (d - (h - 1) * 60) // 10
+def rain_series(folder, T, d, k, dt=DT):
+    """임계지속기간 강우 주상도(Δt 강우량, mm) - 단일 산정 dat 의 PC 카드는 누가우량"""
+    h, g = _slot(d, dt)
     _it, gauges, _b = _parse_run_dat(os.path.join(folder, f'{T:03d}-{h:02d}.dat'))
     pg = gauges[g]
     total = float(pg[0].split()[-1])                    # PG 카드 끝 = 총우량(mm)
@@ -441,10 +453,10 @@ def run(case, keep_dir=None, log=print):
         if miss:
             raise InputError(f'clark-scs 가 HEC-1 입력파일을 만들지 못했습니다 ({len(miss)}개, 예: {miss[0]})')
         patch_ba(folder, runs, pts)
-        uc_raw = read_uc(folder, freqs[0], len(pts))
+        uc_raw = read_uc(folder, freqs[0], len(pts), cfg['dt'])
         if cfg['ttac']:
             patch_ttac(folder, runs)
-        log(f'HEC-1 {len(runs)}회 실행 (빈도 {len(freqs)} x 24시간 파일, 파일당 지속기간 6개)')
+        log(f'HEC-1 {len(runs)}회 실행 (빈도 {len(freqs)} x 24시간 파일, 파일당 지속기간 {60 // cfg["dt"]}개)')
         bad = []
         for r in runs:
             _exec('HEC1.EXE', folder, r)
@@ -458,7 +470,7 @@ def run(case, keep_dir=None, log=print):
             raise InputError(f'result.exe 실행 오류 (코드 {rc})')
         res = parse_final_output(fo, len(pts), len(freqs))
         resolve_ties(cfg, folder, res)
-        uc = read_uc(folder, freqs[0], len(pts))
+        uc = read_uc(folder, freqs[0], len(pts), cfg['dt'])
         hydro, rain = {}, {}
         sd = os.path.join(folder, 'single')
         os.makedirs(sd, exist_ok=True)
@@ -469,9 +481,9 @@ def run(case, keep_dir=None, log=print):
             with open(os.path.join(sd, fn), 'wb') as f:
                 f.write(build_single_dat(cfg, folder, T, durs).encode('cp949', 'replace'))
             _exec('HEC1.EXE', sd, fn)
-            t, q = read_hydrograph(os.path.join(sd, f'S{T:03d}.OUT'), len(pts))
+            t, q = read_hydrograph(os.path.join(sd, f'S{T:03d}.OUT'), len(pts), cfg['dt'])
             hydro[T] = {'t': t, 'q': q}
-            rain[T] = [dict(zip(('total', 'inc'), rain_series(folder, T, d, k))) for k, d in enumerate(durs)]
+            rain[T] = [dict(zip(('total', 'inc'), rain_series(folder, T, d, k, cfg['dt']))) for k, d in enumerate(durs)]
         return summarize(cfg, res, uc, hydro, rain, time.time() - t0, uc_raw)
     finally:
         if not keep_dir:
@@ -479,8 +491,8 @@ def run(case, keep_dir=None, log=print):
 
 
 def summarize(cfg, res, uc, hydro, rain, sec, uc_raw=None):
-    pts, freqs = cfg['points'], cfg['freqs']
-    out_pts = []
+    pts, freqs, dt = cfg['points'], cfg['freqs'], cfg['dt']
+    out_pts, warnings = [], []
     for k, p in enumerate(pts):
         tc, kk = uc[k]                                # HEC-1 에 넣은 값 (ttac 이면 Tc + 10분)
         tc0 = uc_raw[k][0] if uc_raw else tc          # clark-scs 가 산정한 도달시간
@@ -489,11 +501,18 @@ def summarize(cfg, res, uc, hydro, rain, sec, uc_raw=None):
             q, d = res['peak'][k][j], res['dur'][k][j]
             qs = hydro[T]['q'][k]
             ip = max(range(len(qs)), key=qs.__getitem__)
-            vol = sum(qs) * DT * 60                           # 유출총량 ㎥ (임계지속기간 수문곡선)
+            vol = sum(qs) * dt * 60                           # 유출총량 ㎥ (임계지속기간 수문곡선)
             byT[T] = {'peak': q, 'dur': d, 'tpeak': hydro[T]['t'][ip], 'volume': round(vol, 1),
                       'specific': round(q / p['area'], 2), 'rain_total': rain[T][k]['total']}
-        checks = {'tc': tc is not None and tc * 60 >= CLARK_TC_MIN * DT,
-                  'k': kk is not None and kk * 60 >= CLARK_K_MIN * DT}
+        checks = {'tc': tc is not None and tc * 60 >= CLARK_TC_MIN * dt,
+                  'k': kk is not None and kk * 60 >= CLARK_K_MIN * dt}
+        # 실무지침 p.146 Clark 제한조건 - 계산은 그대로 하고 경고만 남긴다 (2026-11-07 사용자 결정)
+        if not checks['tc']:
+            hint = ' 또는 '.join(x for x, on in (('Δt 5분', dt > 5), ('도달시간+10분 옵션', not cfg['ttac'])) if on)
+            warnings.append(f'{p["name"]}: Tc {tc * 60:.1f}분 < 1.03Δt ({CLARK_TC_MIN * dt:.1f}분) - Clark 제한조건 미충족'
+                            + (f' ({hint} 검토)' if hint else ''))
+        if not checks['k']:
+            warnings.append(f'{p["name"]}: K {kk * 60:.1f}분 < 0.52Δt ({CLARK_K_MIN * dt:.1f}분) - Clark 제한조건 미충족')
         out_pts.append({'name': p['name'], 'area': p['area'], 'cn': p['cn'], 'length': p['length'],
                         'slope': p['slope'], 'tc_hr': tc, 'tc_raw_hr': tc0, 'k_hr': kk,
                         'velocity': round(p['length'] * 1000 / (tc0 * 3600), 3) if tc0 else None,
@@ -501,7 +520,8 @@ def summarize(cfg, res, uc, hydro, rain, sec, uc_raw=None):
                         'crit_curve': {T: [res['table'][k][d][j] for d in sorted(res['table'][k])]
                                        for j, T in enumerate(freqs)}})
     durs = sorted(res['table'][0])
-    return {'freqs': freqs, 'base': cfg['base'], 'clark': cfg['clark'], 'ttac': cfg['ttac'], 'durations': durs,
+    return {'freqs': freqs, 'base': cfg['base'], 'clark': cfg['clark'], 'ttac': cfg['ttac'], 'dt': dt,
+            'warnings': warnings, 'durations': durs,
             'points': out_pts, 'hydro': {T: hydro[T] for T in freqs},
             'rain': {T: [r['inc'] for r in rain[T]] for T in freqs},
             'ties': res.get('ties', []), 'elapsed': round(sec, 1),

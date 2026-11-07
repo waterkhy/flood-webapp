@@ -58,6 +58,8 @@
           <div class="sel-row"><span>clark-scs</span><select id="clarkSel">
             <option value="auto">자동 (Sabol 음수면 수정 Sabol)</option><option value="2020">기본 (2020)</option>
             <option value="2025">수정 Sabol (2025)</option></select></div>
+          <div class="sel-row"><span>계산간격</span><select id="dtSel">
+            <option value="10">Δt 10분 (기본)</option><option value="5">Δt 5분</option></select></div>
         </div>
         <div class="ttac">
           <label class="ttac-row"><span>시간-면적 곡선 도달시간 + 10분</span><input type="checkbox" id="ttacChk"><i class="tgl"></i></label>
@@ -121,6 +123,7 @@
         <div class="selectors"><div id="ptSeg" class="seg dark"></div><div id="tSeg" class="seg dark"></div></div>
       </div>
       <div class="kpis" id="kpis"></div>
+      <div class="warn" id="warnBox" hidden></div>
       <div class="card">
         <div class="card-head"><h3>홍수수문곡선 · 강우 주상도</h3><span class="cap" id="hydroCap"></span></div>
         <div id="hydroPlot" class="plot tall"></div>
@@ -128,7 +131,7 @@
       <div class="row">
         <div class="card">
           <div class="card-head"><h3 id="critHead">임계지속기간 검토</h3></div>
-          <p class="cap">지속기간 10~1440분, 10분 간격 · 첨두홍수량이 최대인 지속기간</p>
+          <p class="cap" id="critCap">지속기간 10~1440분, 10분 간격 · 첨두홍수량이 최대인 지속기간</p>
           <div id="critPlot" class="plot"></div>
           <div id="clarkChecks" class="checks"></div>
         </div>
