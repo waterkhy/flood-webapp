@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>홍수량 · 통수능 검토</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/vendor/leaflet-1.9.4.css">
+<script src="/static/vendor/plotly-2.35.2.min.js"></script>
+<script src="/static/vendor/leaflet-1.9.4.js"></script>
+</head>
+<body>
+<header class="hdr">
+  <div class="brand">
+    <h1>홍수량 · 통수능 검토</h1>
+    <p>HEC-1 Clark 단위도 홍수량 산정 → Manning 등류 통수능 검토</p>
+  </div>
+  <div class="hdr-actions">
+    <div id="status" class="status idle"><span class="dot"></span><span id="statusText">입력 후 HEC-1 실행</span></div>
+    <button id="btnExample" class="btn">예제 불러오기</button>
+  </div>
+</header>
+
+<div class="body">
+  <aside class="panel">
+    <nav class="tabs">
+      <button data-tab="rain">강우</button>
+      <button data-tab="basin" class="on">유역</button>
+      <button data-tab="chan">수로</button>
+      <button data-tab="gis">도면</button>
+    </nav>
+    <div class="form">
+      <section class="tab" id="tab-rain">
+        <div class="fld"><label>재현기간 (년)</label><div id="freqChips" class="chips"></div>
+          <p class="hint">강우강도식 계수가 있는 빈도만 고를 수 있습니다. 많이 고를수록 실행이 길어집니다.</p></div>
+        <div class="fld"><label>기준빈도</label><select id="baseFreq"></select></div>
+        <div class="fld"><label>Huff 분위</label><div id="huffSeg" class="seg"></div></div>
+        <div class="fld"><label>강우강도식 (General형 I = a / (tⁿ + b), t 분)</label>
+          <div class="row2"><span class="hint">구분기간(분)</span><input id="idfSplit" type="number" step="60" class="num sm"></div>
+          <div class="tbl-wrap"><table class="tbl" id="idfTable"></table></div>
+          <p class="hint">실무에서는 확률강우량·강우강도 산정 프로그램 결과를 넣는 값</p></div>
+        <details class="fld"><summary>Huff 6차 회귀식 계수</summary><div class="tbl-wrap"><table class="tbl" id="huffTable"></table></div></details>
+      </section>
+
+      <section class="tab on" id="tab-basin">
+        <div class="fld"><label>산정 지점</label>
+          <p class="hint">첫 지점이 비교 기준(개발전). 실무에서는 등가경사·CN 산정 프로그램 결과값</p>
+          <div id="ptCards" class="pcards"></div>
+          <button id="btnAddPt" class="link">＋ 지점 추가 (최대 6)</button></div>
+        <div class="fld"><label>공식</label>
+          <div class="sel-row"><span>도달시간</span><select id="tcSel">
+            <option value="5">연속형 Kraven</option><option value="1">Kirpich</option><option value="2">Rziha</option>
+            <option value="3">Kraven(I)</option><option value="4">Kraven(II)</option></select></div>
+          <div class="sel-row"><span>저류상수</span><select id="rmSel">
+            <option value="1">Sabol</option><option value="2">ALPHA</option><option value="3">Linsley</option></select></div>
+          <div class="sel-row"><span>clark-scs</span><select id="clarkSel">
+            <option value="auto">자동 (Sabol 음수면 수정 Sabol)</option><option value="2020">기본 (2020)</option>
+            <option value="2025">수정 Sabol (2025)</option></select></div>
+        </div>
+        <div class="ttac">
+          <label class="ttac-row"><span>시간-면적 곡선 도달시간 + 10분</span><input type="checkbox" id="ttacChk"><i class="tgl"></i></label>
+          <p>Ttac = Tc + 10/60 hr · 실무지침 Ⅲ-4.2.2 다. 해설 (10)·(11). Tc &lt; 1.03Δt 인 소유역에 권장. 저류상수 K 는 그대로.</p>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-chan">
+        <div class="fld"><label>단면 형상</label><div id="shapeSeg" class="seg"></div></div>
+        <div class="fld grid2" id="chanDims"></div>
+        <div class="fld grid2">
+          <div><label>조도계수 n</label><input id="chN" type="number" step="0.001" class="num"></div>
+          <div><label>수로경사 S</label><input id="chS" type="number" step="0.001" class="num"></div>
+        </div>
+        <div class="fld" id="fbBox"><label>여유고 기준</label>
+          <select id="fbMode"><option value="kds">소하천설계기준 4.2.1 (Q·높이로 자동)</option><option value="manual">직접 입력</option></select>
+          <div class="row2"><span class="hint">여유고 (m)</span><input id="fbVal" type="number" step="0.05" class="num sm"></div>
+          <p class="hint">KDS 00 12 00:2025 &lt;표 4.2-1&gt;: Q&lt;200 0.6m, 200~500 0.8m, Q≤50이고 높이≤1.0m면 0.3m</p></div>
+        <p class="hint">수로를 바꾸면 HEC-1을 다시 돌리지 않고 통수능만 즉시 다시 계산합니다.</p>
+      </section>
+
+      <section class="tab" id="tab-gis">
+        <label class="drop" id="gisDrop">
+          <input type="file" id="gisFile" accept=".dxf,.zip" hidden>
+          <b id="gisName">도면 파일 선택 (또는 여기로 끌어 놓기)</b>
+          <span>DXF 또는 SHP(zip: .shp·.shx·.dbf·.prj) · DWG 는 CAD 에서 DXF 로 저장</span>
+        </label>
+        <div class="fld"><label>좌표계 (DXF 는 직접 선택, SHP 는 .prj 사용)</label><select id="gisCrs"></select></div>
+        <div id="gisMsg" class="hint"></div>
+        <div class="fld" id="gisLayersBox" hidden><label>레이어 → 용도</label><div id="gisLayers" class="glayers"></div></div>
+        <div class="gfill" id="gisFillBox" hidden>
+          <b>유역 면적 → 지점 A</b>
+          <div id="gisFillList" class="mono"></div>
+          <button id="btnGisFill" class="btn dark">면적을 지점 A 칸에 넣기</button>
+        </div>
+        <p class="hint">면적은 도면 좌표(m)에서 계산합니다. 폴리라인의 호(bulge) 구간도 반영합니다.</p>
+        <div class="fld"><label>배경 지도</label>
+          <select id="mapEngine"><option value="kakao">카카오맵 (스카이뷰 위성)</option><option value="open">오픈 지도 (OSM·CARTO·Sentinel-2)</option></select>
+          <input id="kakaoKey" class="txt" autocomplete="off" spellcheck="false">
+          <p class="hint">카카오맵은 developers.kakao.com 앱의 JavaScript 키가 필요하고, 그 앱의 플랫폼 → Web 사이트 도메인에 이 주소가 등록돼 있어야 합니다. 키는 이 브라우저에만 저장됩니다.</p></div>
+      </section>
+
+      <div class="spacer"></div>
+      <div id="formErr" class="form-err"></div>
+      <div class="actions">
+        <button id="btnRun" class="btn primary">▶ HEC-1 실행</button>
+        <div class="save-row"><input id="scName" placeholder="시나리오 이름" class="txt"><button id="btnSave" class="btn" disabled>시나리오로 저장</button></div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="empty" class="empty">
+      <h2>예제 유역이 준비되어 있습니다</h2>
+      <p>왼쪽 입력을 확인하고 <b>HEC-1 실행</b>을 누르면 실무 프로그램(YR-Text → clark-scs → HEC-1 → result)을 그대로 실행해 결과를 보여 줍니다. 약 15초 걸립니다.</p>
+    </div>
+    <div id="preMapSlot"></div>
+    <div id="dash" hidden>
+      <div class="toolbar">
+        <div><h2 id="viewHead"></h2><p id="viewCap" class="cap"></p></div>
+        <div class="selectors"><div id="ptSeg" class="seg dark"></div><div id="tSeg" class="seg dark"></div></div>
+      </div>
+      <div class="kpis" id="kpis"></div>
+      <div class="card">
+        <div class="card-head"><h3>홍수수문곡선 · 강우 주상도</h3><span class="cap" id="hydroCap"></span></div>
+        <div id="hydroPlot" class="plot tall"></div>
+      </div>
+      <div class="row">
+        <div class="card">
+          <div class="card-head"><h3 id="critHead">임계지속기간 검토</h3></div>
+          <p class="cap">지속기간 10~1440분, 10분 간격 · 첨두홍수량이 최대인 지속기간</p>
+          <div id="critPlot" class="plot"></div>
+          <div id="clarkChecks" class="checks"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>통수능 검토 · Manning 등류</h3><span class="cap mono" id="secSpec"></span></div>
+          <div class="sec-body"><div id="secSvg" class="sec-svg"></div><div id="secStats" class="stats"></div></div>
+        </div>
+      </div>
+      <div id="mapSlot"></div>
+      <div class="card" id="mapCard">
+        <div class="card-head"><h3 id="mapHead">사업·유역 경계</h3></div>
+        <div id="map" class="map"></div>
+        <div id="kmap" class="map" hidden></div>
+        <p class="cap" id="mapCap">원 크기 = 첨두홍수량 · 선택한 빈도에 따라 바뀜 · 지도 © OpenStreetMap 기여자</p>
+      </div>
+      <div class="card flush">
+        <div class="card-head pad"><h3>빈도별 결과</h3><span class="cap" id="freqCap"></span></div>
+        <table class="rtbl" id="freqTable"></table>
+      </div>
+      <div class="card flush">
+        <div class="card-head pad"><h3 id="scHead">시나리오 비교</h3><span class="cap">마지막 지점 기준 · 증가율은 같은 시나리오의 첫 지점(개발전) 대비</span></div>
+        <table class="rtbl" id="scTable"></table>
+        <div class="sc-plots"><div id="scPlot" class="plot sm"></div><div id="scHydro" class="plot sm"></div></div>
+      </div>
+      <p class="foot">계산 엔진: HEC-1 (US Army Corps of Engineers) + clark-scs·YR-Text·result (재해영향평가 실무 프로그램). 비홍수량 적정범위·Clark 제한조건은 「재해영향평가등의 협의 실무지침」(행정안전부, 2025.04) Ⅲ-4.2.2.</p>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

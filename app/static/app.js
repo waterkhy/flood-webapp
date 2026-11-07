@@ -1,0 +1,722 @@
+// 홍수량 · 통수능 검토 웹앱 화면
+const $ = s => document.querySelector(s);
+const COLORS = ['#7D8FA6', '#4F7CAC', '#5E9C76', '#9B6BB0', '#C9A227', '#D9782B'];
+const FONT = {family: 'Noto Sans KR, sans-serif', size: 11, color: '#5B6B7F'};
+
+const S = {case: null, section: null, result: null, resultCase: null, resultSection: null,
+           view: {k: 0, T: null}, scenarios: [], busy: false, mapA: null, mapKind: null, mapEngine: 'kakao', kakaoKey: '', gis: null, gisUse: {}};
+
+const color = k => k === S.case.points.length - 1 && k > 0 ? COLORS[5] : COLORS[Math.min(k, 4)];
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '-' : Number(v).toFixed(d);
+const pct = (a, b) => b ? ((a / b - 1) * 100) : null;
+const sgn = v => v == null ? '-' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+const clone = o => JSON.parse(JSON.stringify(o));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+// ---------------------------------------------------------------- 상태 표시
+function status(kind, text) {
+  $('#status').className = 'status ' + kind;
+  $('#statusText').textContent = text;
+}
+
+// ---------------------------------------------------------------- 입력 패널
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
+});
+
+function seg(el, items, on, cb) {
+  el.innerHTML = '';
+  items.forEach(([v, label]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.classList.toggle('on', v === on);
+    b.onclick = () => cb(v);
+    el.appendChild(b);
+  });
+}
+
+function numInput(val, onset, cls = '') {
+  const i = document.createElement('input');
+  i.value = val ?? '';
+  i.className = cls;
+  i.oninput = () => {
+    const v = cls.includes('nm') ? i.value : Number(i.value);
+    const bad = !cls.includes('nm') && (i.value.trim() === '' || isNaN(v));
+    i.classList.toggle('bad', bad);
+    if (!bad) onset(v);
+    dirty();
+  };
+  return i;
+}
+
+function renderRain() {
+  const c = S.case;
+  const all = Object.keys(c.idf.rows).map(Number).sort((a, b) => a - b);
+  const chips = $('#freqChips');
+  chips.innerHTML = '';
+  all.forEach(T => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (c.freqs.includes(T) ? ' on' : '');
+    b.textContent = T;
+    b.onclick = () => {
+      if (c.freqs.includes(T)) { if (c.freqs.length > 1) c.freqs = c.freqs.filter(x => x !== T); }
+      else c.freqs = [...c.freqs, T].sort((a, b) => a - b);
+      if (!c.freqs.includes(c.base)) c.base = c.freqs.includes(50) ? 50 : c.freqs[c.freqs.length - 1];
+      renderRain(); dirty();
+    };
+    chips.appendChild(b);
+  });
+  $('#baseFreq').innerHTML = c.freqs.map(T => `<option value="${T}" ${T === c.base ? 'selected' : ''}>${T}년</option>`).join('');
+  $('#baseFreq').onchange = e => { c.base = Number(e.target.value); dirty(); };
+  seg($('#huffSeg'), [1, 2, 3, 4].map(q => [q, q + '분위']), c.huff.quartile, q => { c.huff.quartile = q; renderRain(); dirty(); });
+  $('#idfSplit').value = c.idf.split || '';
+  $('#idfSplit').oninput = e => { c.idf.split = e.target.value ? Number(e.target.value) : null; renderRain(); dirty(); };
+  const split = !!c.idf.split;
+  const t = $('#idfTable');
+  t.innerHTML = `<tr><th>T</th><th>a</th><th>b</th><th>n</th>${split ? '<th>장기 a</th><th>장기 b</th><th>장기 n</th>' : ''}</tr>`;
+  all.forEach(T => {
+    const r = c.idf.rows[T];
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td style="padding-left:8px;font:12px var(--num)">${T}</td>`;
+    [['short', 0], ['short', 1], ['short', 2], ...(split ? [['long', 0], ['long', 1], ['long', 2]] : [])].forEach(([p, i]) => {
+      const td = document.createElement('td');
+      if (!r[p]) r[p] = [...r.short];
+      td.appendChild(numInput(r[p][i], v => r[p][i] = v));
+      tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+  const h = $('#huffTable');
+  h.innerHTML = '<tr><th>분위</th>' + [0, 1, 2, 3, 4, 5, 6].map(i => `<th>c${i}</th>`).join('') + '</tr>';
+  c.huff.coeffs.forEach((row, q) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td style="padding-left:8px">${q + 1}</td>`;
+    row.forEach((v, i) => { const td = document.createElement('td'); td.appendChild(numInput(v, x => row[i] = x)); tr.appendChild(td); });
+    h.appendChild(tr);
+  });
+}
+
+// 엔진 normalize() 와 같은 범위 검사 (화면에서 미리 알려 줌)
+const FIELDS = [['area', 'A', '㎢', 1e-5, 9999], ['length', 'L', 'km', 0.001, 999], ['slope', 'S', '', 1e-5, 10], ['cn', 'CN', '', 30, 100]];
+function fieldError(key, raw) {
+  const f = FIELDS.find(x => x[0] === key);
+  const v = Number(raw);
+  if (String(raw).trim() === '' || isNaN(v)) return `${f[1]} 에 숫자를 넣으세요`;
+  if (v < f[3] || v > f[4]) return `${f[1]} 은 ${f[3]}~${f[4]} 사이여야 합니다 (입력 ${raw})`;
+  return '';
+}
+function caseErrors() {
+  const errs = [];
+  S.case.points.forEach(p => FIELDS.forEach(([k]) => { const e = fieldError(k, p[k]); if (e) errs.push(`${p.name}: ${e}`); }));
+  return errs;
+}
+
+function renderBasin() {
+  const c = S.case;
+  const box = $('#ptCards');
+  box.innerHTML = '';
+  c.points.forEach((p, k) => {
+    const card = document.createElement('div');
+    card.className = 'pcard';
+    card.innerHTML = `<div class="ph"><div class="nm"><i style="background:${color(k)}"></i><input value="${esc(p.name)}" aria-label="지점 이름"></div>
+      <div class="acts">${c.points.length > 1 ? '<button class="del" title="지점 삭제">×</button>' : ''}</div></div>
+      <div class="pf">${FIELDS.map(([key, lb, u]) => `<label>${lb}${u ? ' (' + u + ')' : ''}<input data-k="${key}" value="${p[key]}" inputmode="decimal"></label>`).join('')}</div>
+      <div class="perr"></div>`;
+    const nm = card.querySelector('.nm input');
+    nm.oninput = () => { p.name = nm.value; dirty(); };
+    const check = () => {
+      const errs = [...card.querySelectorAll('.pf input')].map(i => {
+        const e = fieldError(i.dataset.k, i.value);
+        i.classList.toggle('bad', !!e);
+        return e;
+      }).filter(Boolean);
+      card.querySelector('.perr').textContent = errs.join(' · ');
+      card.classList.toggle('bad', errs.length > 0);
+    };
+    card.querySelectorAll('.pf input').forEach(i => i.oninput = () => {
+      const v = Number(i.value);
+      p[i.dataset.k] = fieldError(i.dataset.k, i.value) ? i.value : v;
+      check(); dirty();
+    });
+    const del = card.querySelector('.del');
+    if (del) del.onclick = () => { c.points.splice(k, 1); renderBasin(); dirty(); };
+    check();
+    box.appendChild(card);
+  });
+  $('#btnAddPt').disabled = c.points.length >= 6;
+  $('#btnAddPt').onclick = () => {
+    if (c.points.length >= 6) return;
+    const last = clone(c.points[c.points.length - 1]);
+    last.name = '지점' + (c.points.length + 1);
+    c.points.push(last); renderBasin(); dirty();
+  };
+  const p0 = c.points[0];
+  $('#tcSel').value = p0.tc; $('#rmSel').value = p0.rm; $('#clarkSel').value = c.clark || 'auto';
+  $('#tcSel').onchange = e => { c.points.forEach(p => p.tc = Number(e.target.value)); dirty(); };
+  $('#rmSel').onchange = e => { c.points.forEach(p => p.rm = Number(e.target.value)); dirty(); };
+  $('#clarkSel').onchange = e => { c.clark = e.target.value; dirty(); };
+  $('#ttacChk').checked = !!c.ttac;
+  $('#ttacChk').onchange = e => { c.ttac = e.target.checked; dirty(); };
+  if (S.gis) renderGis();
+}
+
+function renderChan() {
+  const s = S.section;
+  seg($('#shapeSeg'), [['rect', '직사각형'], ['trap', '사다리꼴'], ['circ', '원형관']], s.shape, v => { s.shape = v; renderChan(); chanChanged(); });
+  const dims = s.shape === 'circ' ? [['diameter', '관경 D (m)'], ['depth_ratio', '허용 수심비 (h/D)']]
+    : s.shape === 'trap' ? [['width', '바닥폭 b (m)'], ['height', '높이 H (m)'], ['side', '측벽경사 1:m']]
+    : [['width', '폭 b (m)'], ['height', '높이 H (m)']];
+  const box = $('#chanDims');
+  box.innerHTML = '';
+  dims.forEach(([k, label]) => {
+    const d = document.createElement('div');
+    d.innerHTML = `<label>${label}</label>`;
+    const i = numInput(s[k], v => s[k] = v, 'num');
+    i.type = 'number'; i.step = '0.05';
+    i.addEventListener('input', chanChanged);
+    d.appendChild(i); box.appendChild(d);
+  });
+  for (const [id, k] of [['#chN', 'n'], ['#chS', 'slope']]) {
+    $(id).value = s[k];
+    $(id).oninput = e => { s[k] = Number(e.target.value); chanChanged(); };
+  }
+  $('#fbBox').style.display = s.shape === 'circ' ? 'none' : '';
+  $('#fbMode').value = s.freeboard_mode;
+  $('#fbMode').onchange = e => { s.freeboard_mode = e.target.value; renderChan(); chanChanged(); };
+  $('#fbVal').value = s.freeboard;
+  $('#fbVal').disabled = s.freeboard_mode !== 'manual';
+  $('#fbVal').oninput = e => { s.freeboard = Number(e.target.value); chanChanged(); };
+}
+
+// HEC-1 입력이 바뀌면 실행 버튼 강조 (수로만 바뀌면 통수능만 즉시 재계산)
+function dirty() {
+  if (!S.result) return;
+  const same = JSON.stringify(S.case) === JSON.stringify(S.resultCase);
+  $('#btnRun').textContent = same ? '▶ HEC-1 실행' : '▶ HEC-1 다시 실행 (입력 변경됨)';
+}
+
+let chanTimer = null;
+function chanChanged() {
+  if (!S.result) return;
+  clearTimeout(chanTimer);
+  chanTimer = setTimeout(async () => {
+    try {
+      const r = await api('/api/run', {case: S.resultCase, section: S.section});
+      S.result.channel = r.channel; S.result.rating = r.rating; S.resultSection = clone(S.section);
+      renderDash();
+    } catch (e) { $('#formErr').textContent = e.message; }
+  }, 350);
+}
+
+// ---------------------------------------------------------------- 서버 호출
+async function api(url, body) {
+  const r = await fetch(url, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || ('서버 오류 ' + r.status));
+  return j;
+}
+
+async function loadExample() {
+  const ex = await api('/api/example');
+  S.case = ex.case; S.section = ex.section;
+  S.result = null;
+  $('#dash').hidden = true; $('#empty').hidden = false;
+  placeMap();
+  renderRain(); renderBasin(); renderChan();
+  $('#btnSave').disabled = true;
+  status('idle', '예제 입력 준비됨 · HEC-1 실행을 누르세요');
+}
+
+async function run() {
+  if (S.busy) return;
+  const errs = caseErrors();
+  if (errs.length) { $('#formErr').textContent = '입력값을 확인하세요\n' + errs.join('\n'); status('err', '입력값 오류'); return; }
+  S.busy = true;
+  $('#formErr').textContent = '';
+  $('#dash').classList.add('busy');
+  const note = document.createElement('div'); note.className = 'busy-note'; note.id = 'busyNote';
+  note.textContent = 'HEC-1 실행 중 — 아래 결과는 이전 실행 결과입니다';
+  if (S.result) document.body.appendChild(note);
+  $('#btnRun').disabled = true;
+  const t0 = Date.now();
+  const tick = setInterval(() => status('busy', `HEC-1 실행 중 · ${((Date.now() - t0) / 1000).toFixed(0)}초 (빈도 ${S.case.freqs.length} × 24시간 파일)`), 500);
+  try {
+    const r = await api('/api/run', {case: S.case, section: S.section});
+    S.result = r; S.resultCase = clone(S.case); S.resultSection = clone(S.section);
+    if (!r.freqs.includes(S.view.T)) S.view.T = r.base;
+    if (S.view.k >= r.points.length) S.view.k = r.points.length - 1;
+    if (S.view.k === 0 && r.points.length > 1 && !S.viewTouched) S.view.k = r.points.length - 1;
+    const runs = r.freqs.length * 24;
+    status('ok', r.cached ? `저장된 결과 사용 (같은 입력) · HEC-1 ${runs}회분` : `HEC-1 실행 완료 · ${runs}회 · ${r.elapsed}초`);
+    $('#empty').hidden = true; $('#dash').hidden = false;
+    placeMap();
+    $('#btnSave').disabled = false;
+    $('#btnRun').textContent = '▶ HEC-1 실행';
+    renderDash();
+  } catch (e) {
+    status('err', '실행 오류');
+    $('#formErr').textContent = e.message;
+  } finally {
+    clearInterval(tick);
+    $('#dash').classList.remove('busy');
+    $('#busyNote')?.remove();
+    S.busy = false;
+    $('#btnRun').disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- 대시보드
+function renderDash() {
+  const r = S.result, {k} = S.view, T = S.view.T, Ts = String(T);
+  const pts = r.points, p = pts[k], b = pts[0], v = p.byT[Ts], v0 = b.byT[Ts];
+  const ch = r.channel ? r.channel[p.name][Ts] : null;
+  seg($('#ptSeg'), pts.map((x, i) => [i, x.name]), k, i => { S.view.k = i; S.viewTouched = true; renderDash(); });
+  seg($('#tSeg'), r.freqs.map(x => [x, x + '년']), T, x => { S.view.T = x; renderDash(); });
+  $('#viewHead').textContent = `${p.name} · ${T}년 빈도`;
+  $('#viewCap').textContent = k ? `${b.name} 대비 증감 · clark-scs ${r.clark}` : `비교 기준 지점 · clark-scs ${r.clark}`;
+
+  const [lo, hi] = r.range;
+  const inRange = v.specific >= lo && v.specific <= hi;
+  const kp = [
+    ['첨두홍수량', fmt(v.peak), '㎥/s', k ? `${b.name} ${fmt(v0.peak)} · ${sgn(pct(v.peak, v0.peak))}` : '비교 기준 지점', k && v.peak > v0.peak ? 'up' : ''],
+    ['임계지속기간', v.dur, '분', k ? `${b.name} ${v0.dur}분` : '10분 간격 검토', ''],
+    ['첨두 발생', v.tpeak, '분', k ? `${b.name} ${v0.tpeak}분` + (v.tpeak < v0.tpeak ? ` · ${v0.tpeak - v.tpeak}분 빨라짐` : '') : '임계지속기간 강우 시작 기준', k && v.tpeak < v0.tpeak ? 'up' : ''],
+    ['비홍수량', fmt(v.specific, 1), '㎥/s/㎢', `적정범위 ${lo}~${hi} ${inRange ? '이내' : '밖'}`, inRange ? '' : 'ng', inRange ? '' : 'ng'],
+    ['통수능 수심', ch ? fmt(ch.depth, 3) : '-', 'm', ch ? `허용 ${fmt(ch.allow_depth)} m` + (ch.freeboard != null ? ` (여유고 ${fmt(ch.freeboard)})` : ` (${ch.criterion})`) : '', ''],
+    ['통수능 판정', ch ? (ch.ok ? 'O.K' : 'N.G') : '-', '', ch ? (ch.depth == null ? ch.note : `Q/Qa = ${fmt(ch.ratio)} · ${ch.regime} Fr ${fmt(ch.froude)}`) : '', ch && !ch.ok ? 'ng' : '', ch ? (ch.ok ? 'ok' : 'ng') : ''],
+  ];
+  $('#kpis').innerHTML = kp.map(([lb, val, u, s, sc, vc]) =>
+    `<div class="kpi"><span class="lb">${lb}</span><span class="v ${vc || ''}">${val}<small>${u}</small></span><span class="s ${sc}">${esc(s)}</span></div>`).join('');
+
+  plotHydro(r, T, k);
+  plotCrit(r, T, k);
+  renderSection(ch);
+  renderFreqTable(r, k);
+  renderScenarios();
+  if (S.gis) renderMap();
+}
+
+const LAYOUT = (o) => Object.assign({margin: {l: 48, r: 16, t: 8, b: 40}, font: FONT, paper_bgcolor: '#fff', plot_bgcolor: '#fff',
+  showlegend: true, legend: {orientation: 'h', x: 1, xanchor: 'right', y: 1.12}, hovermode: 'x unified'}, o);
+const AX = (title, o) => Object.assign({title: {text: title, font: {size: 11}}, gridcolor: '#EEF1F5', zeroline: false, linecolor: '#DDE3EA'}, o);
+
+function plotHydro(r, T, k) {
+  const Ts = String(T), h = r.hydro[Ts];
+  let tmax = 0;
+  h.q.forEach(q => { const m = Math.max(...q); q.forEach((x, i) => { if (x > m * 0.01) tmax = Math.max(tmax, h.t[i]); }); });
+  tmax = Math.ceil((tmax + 60) / 60) * 60;
+  const tr = r.points.map((p, i) => ({x: h.t, y: h.q[i], name: `${p.name} (${p.byT[Ts].dur}분)`, mode: 'lines',
+    line: {color: color(i), width: i === k ? 3 : 1.8}, hovertemplate: '%{y:.3f} ㎥/s'}));
+  const rain = r.rain[Ts][k];
+  tr.push({x: rain.map((_, i) => (i + 1.5) * 10), y: rain, type: 'bar', name: `강우 (${r.points[k].name})`, yaxis: 'y2',
+    marker: {color: 'rgba(141,179,226,.55)'}, width: 8, hovertemplate: '%{y:.2f} mm'});
+  const qmax = Math.max(...h.q.flat()), rmax = Math.max(...rain);
+  Plotly.react('hydroPlot', tr, LAYOUT({
+    xaxis: AX('시간 (분)', {range: [0, tmax]}),
+    yaxis: AX('유량 (㎥/s)', {range: [0, qmax * 1.4]}),
+    yaxis2: AX('강우 (mm/10분)', {overlaying: 'y', side: 'right', range: [rmax * 4.2, 0], showgrid: false, nticks: 3}),
+    margin: {l: 52, r: 52, t: 8, b: 40}, bargap: 0,
+  }), {displayModeBar: false, responsive: true});
+  $('#hydroCap').textContent = `지점별 임계지속기간 강우 · 총우량 ${fmt(r.points[k].byT[Ts].rain_total, 1)} mm`;
+}
+
+function plotCrit(r, T, k) {
+  const Ts = String(T);
+  const tr = [];
+  r.points.forEach((p, i) => {
+    tr.push({x: r.durations, y: p.crit_curve[Ts], name: p.name, mode: 'lines', line: {color: color(i), width: i === k ? 2.5 : 1.5},
+      hovertemplate: '%{x}분 %{y:.2f} ㎥/s'});
+    tr.push({x: [p.byT[Ts].dur], y: [p.byT[Ts].peak], mode: 'markers+text', showlegend: false, text: [p.byT[Ts].dur + '분'],
+      textposition: 'top center', textfont: {color: color(i), size: 11}, marker: {color: color(i), size: 8}, hoverinfo: 'skip'});
+  });
+  Plotly.react('critPlot', tr, LAYOUT({xaxis: AX('지속기간 (분)', {range: [0, 720]}), yaxis: AX('첨두홍수량 (㎥/s)', {rangemode: 'tozero'})}),
+    {displayModeBar: false, responsive: true});
+  $('#critHead').textContent = `임계지속기간 검토 (${T}년)`;
+  const p = r.points[k];
+  const tc = p.tc_hr * 60, kk = p.k_hr * 60, tc0 = p.tc_raw_hr * 60;
+  $('#clarkChecks').innerHTML = [
+    [`Tc ≥ 1.03Δt (10.3분)`, r.ttac ? `Tc ${fmt(tc0, 1)} + 10 = ${fmt(tc, 1)}분` : `Tc ${fmt(tc, 1)}분`, p.checks.tc],
+    [`K ≥ 0.52Δt (5.2분)`, `K ${fmt(kk, 1)}분`, p.checks.k],
+  ].map(([c, v, ok]) => `<div class="check"><span>${esc(p.name)} · 실무지침 Clark 제한조건 ${c}</span><span><b>${v}</b><span class="badge ${ok ? 'ok' : 'ng'}">${ok ? 'O.K' : 'N.G'}</span></span></div>`).join('')
+    + `<div class="check"><span>유속 L/Tc</span><span><b>${fmt(p.velocity, 2)} m/s</b></span></div>`
+    + (!p.checks.tc && !r.ttac ? `<div class="check" style="color:var(--primary)">→ 유역 탭의 '시간-면적 곡선 도달시간 + 10분'(해설 (10)·(11))을 켜거나 계산간격을 줄이는 방법(해설 (3))이 지침의 대응입니다.</div>` : '')
+    + (r.ttac ? `<div class="check"><span>시간-면적 곡선 도달시간 Ttac = Tc + 10분 적용 (실무지침 Ⅲ-4.2.2 다. 해설 (10))</span></div>` : '');
+}
+
+function renderSection(ch) {
+  const s = S.resultSection || S.section;
+  const shape = {rect: '직사각형', trap: '사다리꼴', circ: '원형관'}[s.shape];
+  $('#secSpec').textContent = s.shape === 'circ' ? `${shape} D ${s.diameter} m · n ${s.n} · S ${s.slope}`
+    : `${shape} ${s.width} × ${s.height} m${s.shape === 'trap' ? ' · 1:' + s.side : ''} · n ${s.n} · S ${s.slope}`;
+  if (!ch) { $('#secSvg').innerHTML = ''; $('#secStats').innerHTML = ''; return; }
+  const H = s.shape === 'circ' ? s.diameter : s.height;
+  const halfTop = s.shape === 'circ' ? s.diameter / 2 : s.width / 2 + (s.shape === 'trap' ? s.side * H : 0);
+  const W = 240, Hp = 200, pad = 20;
+  const sc = Math.min((W - 2 * pad) / (2 * halfTop), (Hp - 2 * pad) / H);
+  const X = x => W / 2 + x * sc, Y = y => Hp - pad - y * sc;
+  const halfAt = y => s.shape === 'circ' ? Math.sqrt(Math.max(0, (s.diameter / 2) ** 2 - (y - s.diameter / 2) ** 2))
+    : s.width / 2 + (s.shape === 'trap' ? s.side * y : 0);
+  let wall, water = '';
+  if (s.shape === 'circ') {
+    wall = `<circle cx="${X(0)}" cy="${Y(H / 2)}" r="${H / 2 * sc}" fill="none" stroke="#0F1B2D" stroke-width="3"/>`;
+  } else {
+    wall = `<polyline points="${X(-halfAt(H))},${Y(H)} ${X(-s.width / 2)},${Y(0)} ${X(s.width / 2)},${Y(0)} ${X(halfAt(H))},${Y(H)}" fill="none" stroke="#0F1B2D" stroke-width="3"/>`;
+  }
+  if (ch.depth) {
+    const n = 40, pts = [];
+    for (let i = 0; i <= n; i++) { const y = ch.depth * i / n; pts.push([X(halfAt(y)), Y(y)]); }
+    const poly = [...pts, ...pts.slice().reverse().map(([x, y]) => [W - x, y])].map(p => p.join(',')).join(' ');
+    water = `<polygon points="${poly}" fill="rgba(141,179,226,.45)"/>
+      <line x1="${X(-halfAt(ch.depth))}" x2="${X(halfAt(ch.depth))}" y1="${Y(ch.depth)}" y2="${Y(ch.depth)}" stroke="#1F5FAE" stroke-width="2"/>
+      <text x="${W / 2}" y="${Y(ch.depth) - 6}" text-anchor="middle" font-family="IBM Plex Mono" font-size="11" fill="#1F5FAE">h = ${fmt(ch.depth, 3)} m</text>`;
+  }
+  const ay = Y(ch.allow_depth);
+  const allow = `<line x1="${pad / 2}" x2="${W - pad / 2}" y1="${ay}" y2="${ay}" stroke="#C0392B" stroke-dasharray="4 3"/>
+    <text x="${pad / 2 + 2}" y="${ay - 5}" font-size="10" fill="#C0392B">허용 ${fmt(ch.allow_depth)} m</text>`;
+  $('#secSvg').innerHTML = `<svg viewBox="0 0 ${W} ${Hp}" width="100%">${water}${wall}${allow}</svg>`;
+  const rows = [
+    ['설계홍수량 Q', `${fmt(ch.Q)} ㎥/s`], ['등류수심 h', ch.depth == null ? '월류' : `${fmt(ch.depth, 3)} m`],
+    ['유속 V', `${fmt(ch.velocity)} m/s`], ['Froude 수', ch.froude == null ? '-' : `${fmt(ch.froude)} (${ch.regime})`],
+    [ch.freeboard != null ? `여유고 (${ch.criterion})` : '허용 수심', ch.freeboard != null ? `${fmt(ch.freeboard)} m` : ch.criterion],
+    ['허용수심 통수능 Qa', `${fmt(ch.capacity)} ㎥/s`], ['만수 통수능', `${fmt(ch.capacity_full)} ㎥/s`], ['Q / Qa', fmt(ch.ratio)],
+  ];
+  $('#secStats').innerHTML = rows.map(([a, b]) => `<div><span>${esc(a)}</span><b>${b}</b></div>`).join('');
+}
+
+function renderFreqTable(r, k) {
+  const p = r.points[k], b = r.points[0];
+  $('#freqCap').textContent = `${p.name} · 비홍수량 적정범위 ${r.range[0]}~${r.range[1]} ㎥/s/㎢ (실무지침 Ⅲ-4.2.2, 30·50년 빈도 기준)`;
+  const head = '<tr><th>재현기간</th><th>첨두홍수량 (㎥/s)</th>' + (k ? `<th>${esc(b.name)} 대비</th>` : '') +
+    '<th>임계지속기간</th><th>첨두 발생</th><th>유출총량 (㎥)</th><th>비홍수량</th><th>수심 (m)</th><th>판정</th></tr>';
+  $('#freqTable').innerHTML = head + r.freqs.map(T => {
+    const v = p.byT[T], ch = r.channel ? r.channel[p.name][T] : null;
+    return `<tr class="${T === S.view.T ? 'sel' : ''}"><td>${T}년</td><td>${fmt(v.peak)}</td>` +
+      (k ? `<td>${sgn(pct(v.peak, b.byT[T].peak))}</td>` : '') +
+      `<td>${v.dur}분</td><td>${v.tpeak}분</td><td>${Math.round(v.volume).toLocaleString()}</td><td>${fmt(v.specific, 1)}</td>` +
+      `<td>${ch ? fmt(ch.depth, 3) : '-'}</td><td>${ch ? `<span class="badge ${ch.ok ? 'ok' : 'ng'}">${ch.ok ? 'O.K' : 'N.G'}</span>` : '-'}</td></tr>`;
+  }).join('');
+}
+
+// ---------------------------------------------------------------- 시나리오
+function scRow(name, r, T, del) {
+  const Ts = String(T), n = r.points.length, a = r.points[0].byT[Ts], z = r.points[n - 1].byT[Ts];
+  if (!a) return `<tr><td>${esc(name)}</td><td colspan="7" style="text-align:left">${T}년 빈도 결과 없음</td><td>${del}</td></tr>`;
+  const ch = r.channel ? r.channel[r.points[n - 1].name][Ts] : null;
+  return `<tr><td>${esc(name)}</td><td>${fmt(a.peak)}</td><td>${fmt(z.peak)}</td><td>${n > 1 ? sgn(pct(z.peak, a.peak)) : '-'}</td>` +
+    `<td>${z.dur}분</td><td>${ch ? fmt(ch.depth, 3) : '-'}</td><td>${ch ? fmt(ch.allow_depth) : '-'}</td>` +
+    `<td>${ch ? `<span class="badge ${ch.ok ? 'ok' : 'ng'}">${ch.ok ? 'O.K' : 'N.G'}</span>` : '-'}</td><td>${del}</td></tr>`;
+}
+
+function renderScenarios() {
+  const T = S.view.T;
+  $('#scHead').textContent = `시나리오 비교 · ${T}년 빈도`;
+  const head = '<tr><th>시나리오</th><th>Qp 첫 지점</th><th>Qp 마지막 지점</th><th>증가율</th><th>임계지속</th><th>수심 h</th><th>허용수심</th><th>판정</th><th></th></tr>';
+  const rows = [scRow('현재 결과', S.result, T, '')].concat(S.scenarios.map((s, i) =>
+    scRow(s.name, s.result, T, `<button class="del" data-i="${i}" title="시나리오 삭제">×</button>`)));
+  $('#scTable').innerHTML = head + rows.join('');
+  $('#scTable').querySelectorAll('.del').forEach(b => b.onclick = () => { S.scenarios.splice(Number(b.dataset.i), 1); renderScenarios(); });
+  const all = [{name: '현재 결과', result: S.result}, ...S.scenarios].filter(s => s.result.points[0].byT[String(T)]);
+  const names = all.map(s => s.name), Ts = String(T);
+  Plotly.react('scPlot', [
+    {x: names, y: all.map(s => s.result.points[0].byT[Ts].peak), type: 'bar', name: '첫 지점 (개발전)', marker: {color: COLORS[0]}, width: 0.28},
+    {x: names, y: all.map(s => { const p = s.result.points; return p[p.length - 1].byT[Ts].peak; }), type: 'bar', name: '마지막 지점 (개발후)', marker: {color: COLORS[5]}, width: 0.28},
+  ], LAYOUT({barmode: 'group', bargap: 0.4, yaxis: AX('첨두홍수량 (㎥/s)', {}), xaxis: AX('', {range: [-0.6, Math.max(names.length, 3) - 0.4]}),
+    hovermode: 'closest', margin: {l: 52, r: 16, t: 28, b: 32}}), {displayModeBar: false, responsive: true});
+  const SC = ['#D9782B', '#1F5FAE', '#2E7D46', '#9B6BB0', '#C9A227', '#7D8FA6', '#C0392B'];
+  Plotly.react('scHydro', all.map((s, i) => {
+    const pts = s.result.points, h = s.result.hydro[Ts], n = pts.length - 1;
+    return {x: h.t, y: h.q[n], mode: 'lines', name: `${s.name} (${pts[n].byT[Ts].peak})`,
+      line: {color: SC[i % SC.length], width: i ? 1.8 : 3, dash: i ? 'solid' : 'solid'}, hovertemplate: '%{y:.3f}'};
+  }), LAYOUT({xaxis: AX('시간 (분) · 마지막 지점 수문곡선', {range: [0, 360]}), yaxis: AX('유량 (㎥/s)', {rangemode: 'tozero'}),
+    margin: {l: 52, r: 16, t: 28, b: 40}}), {displayModeBar: false, responsive: true});
+}
+
+// ---------------------------------------------------------------- 지도
+// 두 가지 지도: 카카오맵(JavaScript 키 + 사이트 도메인 등록 필요, 스카이뷰 위성) / 오픈 지도(Leaflet, 키 없음)
+// 같은 그리기 함수(polygon·bubble·fit)를 지도마다 따로 구현한 '어댑터'로 쓴다.
+
+function leafletBases() {
+  return {
+    'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> 기여자'}),
+    '밝은 지도 (CARTO)': L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', {maxZoom: 20, subdomains: 'abcd',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> 기여자 &copy; <a href="https://carto.com/attributions" target="_blank">CARTO</a>'}),
+    // EOX Sentinel-2 cloudless 2025: 해상도 10 m, 비상업(교육) 사용 CC BY-NC-SA 4.0, 출처 표시 필수 (cloudless.eox.at/documentation/license)
+    '위성 (Sentinel-2, 10 m)': L.tileLayer('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/{z}/{y}/{x}.jpg',
+      {maxZoom: 19, maxNativeZoom: 16, attribution: '<a href="https://cloudless.eox.at" target="_blank">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025)'}),
+  };
+}
+
+function leafletAdapter(el) {
+  const map = L.map(el, {scrollWheelZoom: false}).setView([36.3, 127.8], 7);
+  const group = L.layerGroup().addTo(map);
+  const bases = leafletBases();
+  Object.values(bases)[0].addTo(map);
+  L.control.layers(bases, null, {position: 'topright'}).addTo(map);
+  return {
+    clear: () => group.clearLayers(),
+    polygon: (coords, st, tip) => L.polygon(coords, st.dash
+      ? {color: st.color, weight: st.weight, dashArray: '6 4', fill: false}
+      : {color: st.color, weight: st.weight, fillColor: st.color, fillOpacity: st.fill})
+      .bindTooltip(tip, {sticky: true}).addTo(group),
+    bubble: (ll, rings, html) => {
+      rings.forEach(([r, c]) => L.circleMarker(ll, {radius: r, color: c, weight: 2, fillColor: c, fillOpacity: 0.18}).addTo(group));
+      L.marker(ll, {opacity: 0, interactive: false}).bindTooltip(html, {permanent: true, direction: 'right', offset: [24, 0]}).addTo(group);
+    },
+    fit: pts => map.fitBounds(pts, {padding: [30, 30], maxZoom: 18}),
+    relayout: () => map.invalidateSize(),
+  };
+}
+
+function kakaoAdapter(el) {
+  const k = kakao.maps;
+  const map = new k.Map(el, {center: new k.LatLng(36.3, 127.8), level: 12});
+  map.setMapTypeId(k.MapTypeId.HYBRID);                         // 스카이뷰 + 지명·도로
+  map.addControl(new k.MapTypeControl(), k.ControlPosition.TOPRIGHT);
+  map.addControl(new k.ZoomControl(), k.ControlPosition.RIGHT);
+  let objs = [];
+  const LL = c => new k.LatLng(c[0], c[1]);
+  return {
+    clear: () => { objs.forEach(o => o.setMap(null)); objs = []; },
+    polygon: (coords, st, tip) => {
+      const pg = new k.Polygon({map, path: coords.map(LL), strokeWeight: st.weight + 0.5, strokeColor: st.dash ? '#FFFFFF' : st.color,
+        strokeOpacity: 1, strokeStyle: st.dash ? 'dash' : 'solid', fillColor: st.color, fillOpacity: st.dash ? 0 : st.fill + 0.08});
+      objs.push(pg);
+    },
+    bubble: (ll, rings, html) => {
+      const box = document.createElement('div');
+      box.className = 'kbub';
+      box.innerHTML = rings.map(([r, c]) =>
+        `<i style="width:${2 * r}px;height:${2 * r}px;left:${-r}px;top:${-r}px;border-color:${c};background:${c}2e"></i>`).join('')
+        + `<div class="map-tag" style="left:${(rings[0] ? rings[0][0] : 10) + 8}px">${html.replace(/^<div class="map-tag">|<\/div>$/g, '')}</div>`;
+      objs.push(new k.CustomOverlay({map, position: LL(ll), content: box, xAnchor: 0, yAnchor: 0, zIndex: 3}));
+    },
+    fit: pts => { const b = new k.LatLngBounds(); pts.forEach(p => b.extend(LL(p))); map.setBounds(b, 30, 30, 30, 30); },
+    relayout: () => map.relayout(),
+  };
+}
+
+// 카카오 SDK 를 키로 한 번만 불러온다 (autoload=false + kakao.maps.load)
+let kakaoLoading = null;
+function loadKakao(key) {
+  if (window.kakao && kakao.maps && kakao.maps.Map) return Promise.resolve();
+  if (kakaoLoading) return kakaoLoading;
+  kakaoLoading = new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&autoload=false`;
+    const t = setTimeout(() => fail(new Error('응답 없음')), 10000);
+    s.onload = () => {
+      if (!(window.kakao && kakao.maps && kakao.maps.load)) { clearTimeout(t); fail(new Error('SDK 를 받지 못함')); return; }
+      kakao.maps.load(() => { clearTimeout(t); ok(); });
+    };
+    s.onerror = () => { clearTimeout(t); fail(new Error('SDK 요청 실패')); };
+    document.head.appendChild(s);
+  }).catch(e => { kakaoLoading = null; throw e; });
+  return kakaoLoading;
+}
+
+const useKakao = () => S.mapEngine === 'kakao' && !!S.kakaoKey;
+
+async function renderMap(fit = false) {
+  const want = useKakao() ? 'kakao' : 'leaflet';
+  $('#map').hidden = want !== 'leaflet';
+  $('#kmap').hidden = want !== 'kakao';
+  if (S.mapKind !== want || !S.mapA) {
+    try {
+      if (want === 'kakao') {
+        await loadKakao(S.kakaoKey);
+        S.kmapA = S.kmapA || kakaoAdapter($('#kmap'));
+        S.mapA = S.kmapA;
+      } else {
+        if (typeof L === 'undefined') { $('#map').textContent = '지도 라이브러리를 불러오지 못했습니다.'; return; }
+        S.lmapA = S.lmapA || leafletAdapter($('#map'));
+        S.mapA = S.lmapA;
+      }
+      S.mapKind = want;
+    } catch (e) {
+      $('#mapCap').innerHTML = `<span style="color:var(--ng)">카카오맵을 불러오지 못했습니다 (${esc(e.message)}) - JavaScript 키와 사이트 도메인 등록(${esc(location.origin)})을 확인하세요. 오픈 지도로 표시합니다.</span>`;
+      S.mapEngine = 'open'; $('#mapEngine').value = 'open';
+      return renderMap(true);
+    }
+  }
+  setTimeout(() => { S.mapA.relayout(); drawMarkers(); if (S.gis && (fit || S.mapKind !== S.fitKind)) { fitGis(); S.fitKind = S.mapKind; } }, 0);
+}
+
+// 지점 위치 = 그 지점에 연결한 유역 경계(가장 큰 폴리곤)의 중심
+function pointLoc(k) {
+  const polys = basinPolys(k);
+  if (!polys.length) return null;
+  return polys.reduce((a, p) => p.area_m2 > a.area_m2 ? p : a).center;
+}
+
+function drawMarkers() {
+  if (!S.mapA) return;
+  const r = S.result, Ts = String(S.view.T);
+  $('#mapHead').textContent = r ? `사업·유역 경계 · ${S.view.T}년 첨두홍수량` : '사업·유역 경계';
+  S.mapA.clear();
+  drawGis();
+  if (!r) return;
+  const qmax = Math.max(...r.points.map(p => p.byT[Ts].peak), 1e-9);
+  const groups = {};
+  r.points.forEach((p, k) => {
+    const ll = pointLoc(k);
+    if (!ll) return;
+    const key = ll.join(',');
+    (groups[key] = groups[key] || {ll, items: []}).items.push([p, k]);
+  });
+  Object.values(groups).forEach(({ll, items}) => {
+    const rings = items.slice().sort((a, b) => b[0].byT[Ts].peak - a[0].byT[Ts].peak)
+      .map(([p, k]) => [Math.round(10 + 18 * Math.sqrt(p.byT[Ts].peak / qmax)), color(k)]);
+    const lines = items.map(([p]) => {
+      const v = p.byT[Ts], ch = r.channel ? r.channel[p.name][Ts] : null;
+      return `<b>${esc(p.name)}</b><span>${fmt(p.area, 4)} ㎢ · ${fmt(v.peak)} ㎥/s · ${v.dur}분${ch ? ' · 수로 ' + (ch.ok ? 'O.K' : 'N.G') : ''}</span>`;
+    }).join('');
+    S.mapA.bubble(ll, rings, `<div class="map-tag">${lines}</div>`);
+  });
+}
+
+// 지도 카드 위치: 결과가 있으면 결과 화면 안, 없고 도면만 있으면 빈 화면 아래
+function placeMap() {
+  const card = $('#mapCard');
+  if (S.result) $('#mapSlot').after(card);
+  else $('#preMapSlot').appendChild(card);
+  card.hidden = !S.gis;                                   // 지도는 도면을 올렸을 때만
+  if (S.gis) $('#mapCap').textContent = `${S.gis.crs} → WGS84 · 원 = 첨두홍수량 (유역 경계 중심) · `
+    + (useKakao() ? '카카오맵 (오른쪽 위에서 지도·스카이뷰 전환)' : '배경 지도는 오른쪽 위에서 바꿀 수 있음');
+  if (!card.hidden) renderMap(true);
+}
+
+// ---------------------------------------------------------------- 도면 (DXF·SHP)
+const USE_LABEL = {none: '사용 안 함', project: '사업경계', all: '유역 → 모든 지점'};
+
+function basinPolys(k) {
+  if (!S.gis) return [];
+  return S.gis.layers.filter(l => S.gisUse[l.name] === 'all' || S.gisUse[l.name] === 'pt:' + k).flatMap(l => l.polygons);
+}
+
+function drawGis() {
+  if (!S.gis || !S.mapA) return;
+  S.gis.layers.forEach(l => {
+    const use = S.gisUse[l.name] || 'none';
+    if (use === 'none') return;
+    const k = use.startsWith('pt:') ? Number(use.slice(3)) : S.case.points.length - 1;
+    const st = use === 'project' ? {color: '#0F1B2D', weight: 2.5, dash: true} : {color: color(k), weight: 2, fill: 0.12};
+    l.polygons.forEach(p => S.mapA.polygon(p.coords, st,
+      `${esc(l.name)} · ${p.area_m2.toLocaleString(undefined, {maximumFractionDigits: 1})} ㎡`));
+  });
+}
+
+function fitGis() {
+  const pts = S.gis.layers.filter(l => (S.gisUse[l.name] || 'none') !== 'none').flatMap(l => l.polygons.flatMap(p => p.coords));
+  if (pts.length && S.mapA) S.mapA.fit(pts);
+}
+
+// 레이어 이름으로 용도 추정 (사용자가 바꿀 수 있음): '사업'·'구역'·'bound' -> 사업경계, 그 밖의 닫힌 폴리곤 -> 유역(모든 지점)
+function guessUse(layers) {
+  const use = {};
+  layers.forEach(l => {
+    if (!l.polygons.length) use[l.name] = 'none';
+    else if (/사업|구역|bound/i.test(l.name)) use[l.name] = 'project';
+    else use[l.name] = 'all';
+  });
+  return use;
+}
+
+function renderGis() {
+  const g = S.gis;
+  $('#gisLayersBox').hidden = $('#gisFillBox').hidden = !g;
+  if (!g) return;
+  const pts = S.case.points;
+  const opts = [['none', USE_LABEL.none], ['project', USE_LABEL.project], ['all', USE_LABEL.all],
+    ...pts.map((p, k) => ['pt:' + k, '유역 → ' + p.name])];
+  $('#gisLayers').innerHTML = g.layers.map((l, i) => {
+    const a = l.polygons.reduce((s, p) => s + p.area_m2, 0);
+    const info = l.polygons.length ? `폴리곤 ${l.polygons.length} · ${a.toLocaleString(undefined, {maximumFractionDigits: 1})} ㎡` : '닫힌 폴리라인 없음';
+    return `<div class="glayer"><div><b title="${esc(l.name)}">${esc(l.name)}</b><span>${info}${l.open ? ` · 열린 선 ${l.open}` : ''}</span></div>
+      <select data-i="${i}" ${l.polygons.length ? '' : 'disabled'}>${opts.map(([v, t]) =>
+        `<option value="${v}" ${S.gisUse[l.name] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
+  }).join('');
+  $('#gisLayers').querySelectorAll('select').forEach(sel => sel.onchange = () => {
+    S.gisUse[g.layers[Number(sel.dataset.i)].name] = sel.value;
+    renderGis();
+    drawMarkers();
+  });
+  $('#gisFillList').textContent = pts.map((p, k) => {
+    const a = basinPolys(k).reduce((s, q) => s + q.area_m2, 0);
+    return a ? `${p.name}: ${(a / 1e6).toFixed(6)} ㎢ (현재 입력 ${p.area})` : `${p.name}: 연결된 유역 없음`;
+  }).join('\n');
+  $('#btnGisFill').disabled = !pts.some((_, k) => basinPolys(k).length);
+}
+
+async function loadGis(file) {
+  $('#gisName').textContent = file.name;
+  $('#gisMsg').textContent = '읽는 중…';
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('epsg', $('#gisCrs').value);
+  try {
+    const r = await fetch('/api/gis', {method: 'POST', body: fd});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || '서버 오류 ' + r.status);
+    S.gis = j; S.gisUse = guessUse(j.layers); S.gisFile = file;
+    $('#gisMsg').innerHTML = `${esc(j.crs)} → 지도 좌표(WGS84)` + (j.warn ? `<br><span style="color:var(--ng)">${esc(j.warn)}</span>` : '');
+    renderGis(); placeMap(); fitGis();
+  } catch (e) {
+    $('#gisMsg').innerHTML = `<span style="color:var(--ng)">${esc(e.message)}</span>`;
+  }
+}
+
+async function initGis() {
+  const cfg = await api('/api/config');
+  let saved = '';
+  try { saved = localStorage.getItem('kakaoKey') || ''; } catch (e) { /* 저장소 막힘 */ }
+  S.kakaoKey = cfg.kakao_js_key || saved;
+  $('#kakaoKey').value = cfg.kakao_js_key ? '' : saved;
+  $('#kakaoKey').placeholder = cfg.kakao_js_key ? '서버에 설정된 키 사용 중' : '카카오 JavaScript 키 (없으면 오픈 지도)';
+  const syncEngine = () => {
+    $('#mapEngine').querySelector('[value=kakao]').disabled = !S.kakaoKey;
+    if (!S.kakaoKey) S.mapEngine = 'open';
+    $('#mapEngine').value = S.mapEngine;
+  };
+  syncEngine();
+  $('#kakaoKey').onchange = e => {
+    const v = e.target.value.trim();
+    try { localStorage.setItem('kakaoKey', v); } catch (er) { /* 저장소 막힘 */ }
+    S.kakaoKey = v || cfg.kakao_js_key || '';
+    if (S.kakaoKey) S.mapEngine = 'kakao';
+    syncEngine(); placeMap();
+  };
+  $('#mapEngine').onchange = e => { S.mapEngine = e.target.value; placeMap(); };
+  const crs = await api('/api/gis/crs');
+  $('#gisCrs').innerHTML = Object.entries(crs).map(([k, v]) => `<option value="${k}" ${k === '5186' ? 'selected' : ''}>${v}</option>`).join('');
+  $('#gisCrs').onchange = () => { if (S.gisFile && S.gisFile.name.toLowerCase().endsWith('.dxf')) loadGis(S.gisFile); };
+  $('#gisFile').onchange = e => e.target.files[0] && loadGis(e.target.files[0]);
+  const drop = $('#gisDrop');
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && loadGis(e.dataTransfer.files[0]); };
+  $('#btnGisFill').onclick = () => {
+    const done = [];
+    S.case.points.forEach((p, k) => {
+      const a = basinPolys(k).reduce((s, q) => s + q.area_m2, 0);
+      if (a) { p.area = Number((a / 1e6).toFixed(6)); done.push(`${p.name} ${p.area}`); }
+    });
+    renderBasin(); renderGis(); dirty();
+    $('#gisMsg').textContent = `면적을 넣었습니다: ${done.join(', ')} ㎢ — HEC-1 을 다시 실행하세요`;
+  };
+}
+
+$('#btnSave').onclick = () => {
+  if (!S.result) return;
+  const name = $('#scName').value.trim() || `시나리오 ${S.scenarios.length + 1}`;
+  S.scenarios.push({name, case: clone(S.resultCase), section: clone(S.resultSection), result: clone(S.result)});
+  $('#scName').value = '';
+  renderScenarios();
+  status('ok', `"${name}" 저장 · 입력을 바꿔 다시 실행하면 비교 표에 나란히 표시됩니다`);
+};
+
+$('#btnRun').onclick = run;
+$('#btnExample').onclick = loadExample;
+loadExample().catch(e => status('err', '예제를 불러오지 못했습니다: ' + e.message));
+initGis().catch(e => { $('#gisMsg').textContent = '좌표계 목록을 불러오지 못했습니다: ' + e.message; });

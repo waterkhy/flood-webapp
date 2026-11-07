@@ -1,0 +1,6 @@
+design
+*.pen
+__pycache__
+.git
+kakao_key.txt
+*.bat

@@ -1,0 +1,40 @@
+# 비밀값
+kakao_key.txt
+*.env
+
+# 과업 원본·실제 과업 값이 든 파일 (로컬 전용)
+validation/cases/
+*.dat
+*.out
+*.OUT
+*.xlsx
+*.xls
+*.xlsm
+*.dbf
+*.shp
+*.shx
+*.prj
+*.cpg
+*.sbn
+*.sbx
+*.zip
+*.dxf
+*.dwg
+*.hwp
+*.pdf
+# 익명 요약표만 예외로 포함 (파일 이름은 정해지면 맞출 것)
+!validation/summary_anon.csv
+
+# WAMIS 원자료 (용량·이용 조건 확인 전)
+data/wamis_raw/
+
+# 디자인 원본 (다른 문서 화면·이전 예제 값 화면 포함)
+design/
+
+# 실행 부산물
+__pycache__/
+*.pyc
+.venv/
+*.log
+hec1_*/
+~$*
