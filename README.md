@@ -58,6 +58,9 @@ python -m uvicorn app.main:app --port 8765
 ```
 python tests/verify_reference.py "<과업 폴더>\07 홍수유출량" A validation/cases/<사례>.json
 ```
+유역 폴더는 실무 프로그램 형식(`01 Clark\A 유역`)과 예전 과업 형식(`01 Clark_A 유역`)을 모두 찾는다.
+정답지는 Final_output.DAT 와 HEC-1 OUT 이고, 수문곡선 파일 비교는 참고로만 출력한다(과업 수문곡선 파일에 다른 지속기간 강우가 들어간 경우가 있어서).
+Huff·강우강도식 계수는 과업 DATA.DAT 값을 반올림 없이 그대로 쓴다(0번 항목에서 확인).
 | 비교 항목 | 결과 |
 |---|---|
 | Final_output 지속기간별 첨두홍수량 표 3,024칸 | 같음 |

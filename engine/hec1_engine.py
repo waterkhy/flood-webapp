@@ -124,7 +124,10 @@ def _line(text, comment, width=86):
 
 
 def _g(v):
-    return f'{v:.10G}'
+    """계수 표기. 유효숫자 10자리로 원래 값이 그대로 나오면 그 표기(예전과 같음),
+    아니면 반올림 없이 원래 값을 되살리는 가장 짧은 표기(repr)"""
+    s = f'{v:.10G}'
+    return s if float(s) == v else repr(float(v)).upper()
 
 
 def data_area(a):
