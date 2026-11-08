@@ -33,6 +33,7 @@ tools/make_synthetic_example.py  가상 예제 만드는 스크립트 (값을 �
 tools/datadat_to_case.py   실무 프로그램 DATA.DAT -> 검증용 입력 JSON
 tests/verify_reference.py  실무 프로그램 결과와 대조
 tests/smoke_wine.py        HEC-1 실행 점검 (예제를 2개 빈도로 줄여 실행)
+tests/test_dt5_hydro_rain.py  Δt 5분에서 수문곡선 입력의 지점별 강우·유역 블록이 그 지점 임계지속기간 것인지 자동 확인
 validation/cases/       검증용 과업 사례 (로컬 전용, 저장소 제외)
 design/                 Pencil 화면 디자인 원본 (로컬 전용, 저장소 제외)
 Dockerfile              리눅스 + Wine 배포 이미지
