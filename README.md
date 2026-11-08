@@ -31,6 +31,7 @@ app/static/             화면 (HTML·CSS·JS), vendor/ = Plotly 2.35.2·Leaflet
 examples/example_case.json  가상 예제 (임의 값, 실제 과업·관측소 자료 아님)
 tools/make_synthetic_example.py  가상 예제 만드는 스크립트 (값을 정한 방법이 들어 있음)
 tools/datadat_to_case.py   실무 프로그램 DATA.DAT -> 검증용 입력 JSON
+tools/ratio_10_60.py       관측소별 10분/60분 강우 비율 (관측 연최대 비, 확률강우량 비)
 tests/verify_reference.py  실무 프로그램 결과와 대조
 tests/smoke_wine.py        HEC-1 실행 점검 (예제를 2개 빈도로 줄여 실행)
 tests/test_dt5_hydro_rain.py  Δt 5분에서 수문곡선 입력의 지점별 강우·유역 블록이 그 지점 임계지속기간 것인지 자동 확인
