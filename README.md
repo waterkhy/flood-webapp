@@ -24,6 +24,8 @@ HEC-1(Clark 단위도)로 개발 전·후 홍수량을 산정하고, 그 첨두�
 engine/hec1_engine.py   HEC-1 연계 엔진 (입력 검사·DATA.DAT 작성·exe 실행·결과 읽기)
 engine/channel.py       Manning 등류 통수능 (직사각형·사다리꼴·원형관), 여유고 판정
 engine/gis.py           DXF·SHP 경계 읽기, 좌표 변환(pyproj), 면적
+engine/wamis.py         WAMIS 유출곡선지수 Shape(HG·L2_CODE)와 유역 경계 중첩 (shapely)
+engine/data/cn_l2.csv   CN 대응표 (토지피복 L2_CODE × 토양군, 칸마다 출처)
 engine/bin/             HEC1.EXE, YR-Text.exe, clark-scs.exe(2020)·clark-scs-2025.exe(수정 Sabol), result.exe
 app/main.py             FastAPI 서버: / (화면), /api/example, /api/run, /api/channel, /api/config (카카오 키),
                         /api/gis/crs (좌표계 목록), /api/gis (도면 읽기)
