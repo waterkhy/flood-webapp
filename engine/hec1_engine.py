@@ -75,10 +75,13 @@ def normalize(case):
                 raise InputError(f'{T}년 장기 계수가 없습니다 (구분기간식).')
             rows[T] = {'short': s, 'long': lg}
     huff = case['huff']
-    q = int(_f(huff['quartile'], 'Huff 분위', 1, 4))
+    q = int(_f(huff.get('quartile') or HUFF_DEFAULT_Q, 'Huff 분위', 1, 4))      # 비어 있으면 3분위 (실무지침 기본)
     coeffs = [[_f(x, f'Huff {i + 1}분위 계수') for x in c] for i, c in enumerate(huff['coeffs'])]
     if len(coeffs) != 4 or any(len(c) != 7 for c in coeffs):
         raise InputError('Huff 계수는 4개 분위 x 7개 (6차 다항식) 입니다.')
+    bad = huff_curve_check(coeffs[q - 1])
+    if bad:
+        raise InputError(f'Huff {q}분위 누가곡선 이상: {bad}. 계수 자릿수(반올림)를 확인하세요.')
     pts = []
     for i, p in enumerate(case['points']):
         nm = str(p.get('name') or f'지점{i + 1}')
@@ -117,6 +120,23 @@ def sabol_negative(p):
 # ---------------------------------------------------------------------------
 # DATA.DAT (flood_runner.build_data_dat 과 같은 양식)
 # ---------------------------------------------------------------------------
+
+HUFF_DEFAULT_Q = 3
+
+
+def huff_curve_check(c, tol=1.0):
+    """Huff 6차 회귀식(오름차순 계수, x·y 는 %) 누가곡선이 0~100 % 안이고 단조 증가하는지 (허용 ±tol %p).
+    과업 DATA.DAT 에서 고차 계수를 고정 소수 9자리로 써서 곡선이 400 % 를 넘은 사례가 있었다 (2026-11-09 확인).
+    문제 없으면 '' , 있으면 설명"""
+    v = [sum(ci * x ** k for k, ci in enumerate(c)) for x in range(101)]
+    msgs = []
+    if min(v) < -tol or max(v) > 100 + tol:
+        msgs.append(f'값 범위 {min(v):.1f}~{max(v):.1f} %')
+    drop = max([v[k] - v[k + 1] for k in range(100)] + [0.0])
+    if drop > tol:
+        msgs.append(f'감소 구간 {drop:.1f} %p')
+    return ', '.join(msgs)
+
 
 def _line(text, comment, width=86):
     pad = width - len(text.encode('cp949', 'replace'))

@@ -87,7 +87,10 @@ def main(prob, huff, ratio, out):
     rt = read_ratio(ratio)
     res = {'_설명': {'자료': 'WAMIS 지역빈도해석 확률강우량(2017까지)·Huff(초과확률 0.5)', 'General n 산정': METHOD,
                      '10분': '관측소 확률비(재현기간별) × 지역빈도 60분', '지속기간(분)': [10] + [h * 60 for h in HOURS],
-                     '재현기간': PERIODS, '전대수 t 단위': '시간 (ln I = Σ c_i (ln t)^i)', 'Huff 계수 순서': '상수, x, …, x⁶ (x: 지속기간 %)'}}
+                     '재현기간': PERIODS, '전대수 t 단위': '시간 (ln I = Σ c_i (ln t)^i)', 'Huff 계수 순서': '상수, x, …, x⁶ (x: 지속기간 %)',
+                     'Huff 기본 분위': 3,
+                     '안내': '지역빈도 확률강우량은 2017년까지 자료로, 최근 극한강우가 반영되지 않았을 수 있습니다. '
+                             '금회 산정한 확률강우량(강우강도식)이 있으면 그 값을 입력하는 것을 권장합니다.'}}
     for code, name in STATIONS.items():
         t = [10] + [h * 60 for h in HOURS]
         P = {T: [rt[name][T] * depth[code][T][1]] + [depth[code][T][h] for h in HOURS] for T in PERIODS}
