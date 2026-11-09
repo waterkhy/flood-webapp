@@ -99,6 +99,47 @@ def overlay(boundary, files, epsg=5187, margin=1.0):
             'candidates': [(os.path.basename(x['file']), round(x['covered'], 1) if x.get('covered') else None) for x in results]}
 
 
+PADDY = 210                 # 논
+PADDY_CN = 79               # 실무지침(2025.04) 해설 (8): 논은 담수심 50 % 조건 CNⅡ=79 를 CNⅢ 로 바꾸지 않고 그대로
+
+
+def cn3(cn2):
+    """AMC-Ⅱ → AMC-Ⅲ (실무지침): CNⅢ = 23·CNⅡ / (10 + 0.13·CNⅡ)"""
+    return 23 * cn2 / (10 + 0.13 * cn2) if cn2 else 0.0
+
+
+def load_cn_table(path=None):
+    """engine/data/cn_l2.csv -> {(L2_CODE, 토양군): CNⅡ}"""
+    import csv
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'cn_l2.csv')
+    with open(path, encoding='utf-8-sig') as f:
+        return {(int(r['L2_CODE']), g): float(r[g]) for r in csv.DictReader(f) for g in 'ABCD'}
+
+
+def composite_cn3(areas, table):
+    """(L2_CODE, 토양군) 면적 -> 유역 CNⅢ.
+    앱 방식(2026-11-09 확정): 논을 뺀 나머지는 면적가중 합성 CNⅡ 를 CNⅢ 로 바꾸고, 논은 CNⅡ=79 그대로(실무지침 해설 (8)),
+    둘을 면적가중. 표에 없는 L2_CODE 는 빼고 (빠진 면적, 코드) 를 함께 돌려준다."""
+    np_a = np_s = pad = 0.0
+    miss = {}
+    for (l2, hg), a in areas.items():
+        code = int(l2) if str(l2).isdigit() else None
+        if code == PADDY:
+            pad += a
+            continue
+        cn = table.get((code, hg)) if code is not None else None
+        if cn is None:
+            miss[(l2, hg)] = miss.get((l2, hg), 0.0) + a
+            continue
+        np_a += a
+        np_s += a * cn
+    tot = np_a + pad
+    if tot <= 0:
+        return None, miss
+    c = (np_a * cn3(np_s / np_a) if np_a else 0.0) + pad * PADDY_CN
+    return c / tot, miss
+
+
 def union_polygons(polys):
     """닫힌 좌표 목록들 -> 하나의 도형 (유역 하나가 여러 폴리곤으로 그려진 경우)"""
     gs = []
