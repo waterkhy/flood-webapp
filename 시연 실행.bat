@@ -11,7 +11,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -c "import fastapi, uvicorn, ezdxf, pyproj, shapefile" >nul 2>nul
+set PY=python
+if exist ".venv\Scripts\python.exe" set PY=.venv\Scripts\python.exe
+"%PY%" -c "import fastapi, uvicorn, ezdxf, pyproj, shapefile, shapely" >nul 2>nul
 if errorlevel 1 (
   echo [오류] 필요한 패키지가 없습니다. 먼저 "설치.bat" 을 실행하세요.
   pause
@@ -34,7 +36,7 @@ if errorlevel 1 (
 
 start "" /b cmd /c "timeout /t 4 /nobreak >nul & call "%~f0" :open"
 echo 서버 시작: %URL%   (끄려면 이 창을 닫거나 Ctrl+C)
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+"%PY%" -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 exit /b 0
 
 :open
