@@ -38,3 +38,8 @@ __pycache__/
 *.log
 hec1_*/
 ~$*
+
+# 시연용 가상 경계 (실제 과업 아님)
+!examples/demo_daegu.dxf
+# WAMIS 자료 경로 (로컬)
+wamis_dir.txt

@@ -149,3 +149,96 @@ def read_gis(file: UploadFile = File(...), epsg: str = Form('')):
         return gis.read_file(file.filename or '', data, epsg or None)
     except gis.GisError as e:
         raise HTTPException(400, str(e))
+
+
+# ---------------------------------------------------------------- 자동 추정 (WAMIS 중첩 · CN · 지역빈도 강우)
+import wamis  # noqa: E402
+from pyproj import Transformer  # noqa: E402
+
+DATA = os.path.join(ROOT, 'engine', 'data')
+COVER_MIN = 95.0                     # 중첩 면적이 유역의 95 % 미만이면 'WAMIS 자료 범위 밖' (2026-11-09 확정)
+_wamis_index = {'dir': None, 'files': []}
+
+
+def wamis_dir():
+    """WAMIS 유출곡선지수 Shape 폴더: 환경변수 WAMIS_DIR 또는 wamis_dir.txt (저장소에는 넣지 않음)"""
+    return os.environ.get('WAMIS_DIR', '') or _key_file('wamis_dir.txt')
+
+
+def wamis_files():
+    d = wamis_dir()
+    if not d or not os.path.isdir(d):
+        return []
+    if _wamis_index['dir'] != d:
+        _wamis_index.update(dir=d, files=wamis.index_files(d))
+    return _wamis_index['files']
+
+
+def cn_names():
+    import csv
+    with open(os.path.join(DATA, 'cn_l2.csv'), encoding='utf-8-sig') as f:
+        return {int(r['L2_CODE']): (r['중분류'], r['대분류']) for r in csv.DictReader(f)}
+
+
+@app.get('/api/wamis/status')
+def wamis_status():
+    fs = wamis_files()
+    return {'available': bool(fs), 'files': len(fs), 'dir_set': bool(wamis_dir())}
+
+
+@app.post('/api/wamis/overlay')
+def wamis_overlay(body: dict):
+    """{polygons: [[[위도, 경도], ...], ...]} (한 지점·단계의 경계) -> (L2_CODE, 토양군) 면적, 덮음 비율"""
+    polys = body.get('polygons') or []
+    if not polys:
+        raise HTTPException(400, '경계 폴리곤이 없습니다.')
+    to_m = Transformer.from_crs('EPSG:4326', 'EPSG:5187', always_xy=True).transform
+    g = wamis.union_polygons([[to_m(lo, la) for la, lo in p] for p in polys])
+    fs = wamis_files()
+    if not fs:
+        return {'in_range': False, 'cover': 0.0, 'area': g.area, 'rows': [], 'file': None,
+                'note': 'WAMIS 자료 폴더가 지정되지 않았습니다 (wamis_dir.txt 또는 환경변수 WAMIS_DIR).'}
+    ov = wamis.overlay(g, fs)
+    names = cn_names()
+    rows = [{'l2': int(l2) if l2.isdigit() else l2, 'name': names.get(int(l2), (l2, ''))[0] if l2.isdigit() else l2,
+             'hg': hg, 'area': round(a, 2)} for (l2, hg), a in sorted(ov['areas'].items())]
+    cover = ov['covered'] / g.area * 100 if g.area else 0.0
+    return {'in_range': cover >= COVER_MIN, 'cover': round(cover, 1), 'area': round(g.area, 1), 'rows': rows,
+            'file': os.path.basename(ov['file']) if ov['file'] else None}
+
+
+@app.get('/api/cn/table')
+def cn_table():
+    import csv
+    with open(os.path.join(DATA, 'cn_l2.csv'), encoding='utf-8-sig') as f:
+        return [{'l2': int(r['L2_CODE']), 'name': r['중분류'], 'major': r['대분류'],
+                 'cn': {g: float(r[g]) for g in 'ABCD'}} for r in csv.DictReader(f)]
+
+
+@app.post('/api/cn')
+def cn_calc(body: dict):
+    """{rows: [{l2, hg, area}]} -> CNⅢ (합성 CNⅡ→CNⅢ, 논은 CNⅡ=79 그대로)"""
+    areas = {}
+    for r in body.get('rows') or []:
+        try:
+            a = float(r['area'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if a > 0:
+            k = (str(r['l2']), str(r['hg']))
+            areas[k] = areas.get(k, 0.0) + a
+    c, miss = wamis.composite_cn3(areas, wamis.load_cn_table())
+    if c is None:
+        raise HTTPException(400, '면적이 있는 토지피복이 없습니다.')
+    return {'cn': round(c, 2), 'missing': [{'l2': k[0], 'hg': k[1], 'area': a} for k, a in miss.items()]}
+
+
+@app.get('/api/regional')
+def regional():
+    with open(os.path.join(DATA, 'regional_idf.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+@app.get('/api/demo/boundary')
+def demo_boundary():
+    return FileResponse(os.path.join(ROOT, 'examples', 'demo_daegu.dxf'), filename='demo_daegu.dxf')

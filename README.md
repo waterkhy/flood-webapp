@@ -30,6 +30,7 @@ engine/data/regional_idf.json  관측소별 지역빈도 강우강도식·Huff �
 engine/data/cn_l2.csv   CN 대응표 (토지피복 L2_CODE × 토양군, 칸마다 출처)
 engine/bin/             HEC1.EXE, YR-Text.exe, clark-scs.exe(2020)·clark-scs-2025.exe(수정 Sabol), result.exe
 app/main.py             FastAPI 서버: / (화면), /api/example, /api/run, /api/channel, /api/config (카카오 키),
+                        /api/wamis/status·overlay, /api/cn·cn/table, /api/regional, /api/demo/boundary (자동 추정),
                         /api/gis/crs (좌표계 목록), /api/gis (도면 읽기)
 app/static/             화면 (HTML·CSS·JS), vendor/ = Plotly 2.35.2·Leaflet 1.9.4 (MIT·BSD-2, CDN 없이 동작)
 examples/example_case.json  가상 예제 (임의 값, 실제 과업·관측소 자료 아님)
@@ -37,6 +38,8 @@ tools/make_synthetic_example.py  가상 예제 만드는 스크립트 (값을 �
 tools/datadat_to_case.py   실무 프로그램 DATA.DAT -> 검증용 입력 JSON
 tools/ratio_10_60.py       관측소별 10분/60분 강우 비율 (관측 연최대 비, 확률강우량 비)
 tools/regional_idf.py      WAMIS 지역빈도 확률강우량·Huff -> 관측소별 강우강도식 자동 선택
+tools/wamis_extract.py     WAMIS Shape 에서 필요한 범위만 잘라 HG·L2_CODE 만 남긴 경량 파일 (노트북 시연용)
+tools/make_demo_boundary.py  대구 시연용 가상 경계 DXF (examples/demo_daegu.dxf)
 tests/verify_reference.py  실무 프로그램 결과와 대조
 tests/smoke_wine.py        HEC-1 실행 점검 (예제를 2개 빈도로 줄여 실행)
 tests/test_dt5_hydro_rain.py  Δt 5분에서 수문곡선 입력의 지점별 강우·유역 블록이 그 지점 임계지속기간 것인지 자동 확인
@@ -48,8 +51,9 @@ Dockerfile              리눅스 + Wine 배포 이미지
 
 ## 노트북 시연 (발표용)
 1. 처음 한 번: Python 3.12 이상 설치(“Add python.exe to PATH” 체크) → `설치.bat` 더블클릭 (패키지 설치 + HEC-1 점검)
-2. `kakao_key.txt` 에 카카오 JavaScript 키 한 줄 (카카오 앱의 JavaScript SDK 도메인에 `http://localhost:8765` 등록). GitHub 에는 안 올라감
-3. `시연 실행.bat` 더블클릭 → 서버가 켜지고 크롬이 http://localhost:8765 로 열림. 서버 창을 닫으면 종료
+2. `wamis_dir.txt` 에 WAMIS 유출곡선지수 Shape 폴더 한 줄 (자동 추정용, 없으면 피복·토양군 직접 입력)
+3. `kakao_key.txt` 에 카카오 JavaScript 키 한 줄 (카카오 앱의 JavaScript SDK 도메인에 `http://localhost:8765` 등록). GitHub 에는 안 올라감
+4. `시연 실행.bat` 더블클릭 → 서버가 켜지고 크롬이 http://localhost:8765 로 열림. 서버 창을 닫으면 종료
 - 계산(HEC-1)은 인터넷 없이도 되지만, 배경 지도(카카오맵·OSM)와 글꼴은 인터넷이 필요
 
 ## 내 PC(Windows)에서 실행

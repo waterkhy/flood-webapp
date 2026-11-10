@@ -124,13 +124,14 @@ def sabol_negative(p):
 HUFF_DEFAULT_Q = 3
 
 
-def huff_curve_check(c, tol=1.0):
-    """Huff 6차 회귀식(오름차순 계수, x·y 는 %) 누가곡선이 0~100 % 안이고 단조 증가하는지 (허용 ±tol %p).
+def huff_curve_check(c, lo=-5.0, hi=105.0, tol=3.0):
+    """Huff 6차 회귀식(오름차순 계수, x·y 는 %) 누가곡선이 lo~hi % 안이고 감소 구간이 tol %p 이하인지.
     과업 DATA.DAT 에서 고차 계수를 고정 소수 9자리로 써서 곡선이 400 % 를 넘은 사례가 있었다 (2026-11-09 확인).
-    문제 없으면 '' , 있으면 설명"""
+    허용치는 내가 정함: WAMIS 공식 지역 계수(7개 관측소 지역 × 4분위)도 회귀식 특성상 최소 −4.6 %, 최대 101.3 %,
+    감소 2.3 %p 까지 나와서 그보다 조금 넓게. 문제 없으면 '' , 있으면 설명"""
     v = [sum(ci * x ** k for k, ci in enumerate(c)) for x in range(101)]
     msgs = []
-    if min(v) < -tol or max(v) > 100 + tol:
+    if min(v) < lo or max(v) > hi:
         msgs.append(f'값 범위 {min(v):.1f}~{max(v):.1f} %')
     drop = max([v[k] - v[k + 1] for k in range(100)] + [0.0])
     if drop > tol:

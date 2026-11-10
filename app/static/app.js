@@ -4,7 +4,8 @@ const COLORS = ['#7D8FA6', '#4F7CAC', '#5E9C76', '#9B6BB0', '#C9A227', '#D9782B'
 const FONT = {family: 'Noto Sans KR, sans-serif', size: 11, color: '#5B6B7F'};
 
 const S = {case: null, section: null, result: null, resultCase: null, resultSection: null,
-           view: {k: 0, T: null}, scenarios: [], busy: false, mapA: null, mapKind: null, mapEngine: 'kakao', kakaoKey: '', gis: null, gisUse: {}};
+           view: {k: 0, T: null}, scenarios: [], busy: false, mapA: null, mapKind: null, mapEngine: 'kakao', kakaoKey: '', gis: null, gisUse: {},
+           lc: {}, cnTable: [], regional: null};
 
 const color = k => k === S.case.points.length - 1 && k > 0 ? COLORS[5] : COLORS[Math.min(k, 4)];
 const fmt = (v, d = 2) => v == null || isNaN(v) ? '-' : Number(v).toFixed(d);
@@ -70,16 +71,23 @@ function renderRain() {
   $('#baseFreq').innerHTML = c.freqs.map(T => `<option value="${T}" ${T === c.base ? 'selected' : ''}>${T}년</option>`).join('');
   $('#baseFreq').onchange = e => { c.base = Number(e.target.value); dirty(); };
   seg($('#huffSeg'), [1, 2, 3, 4].map(q => [q, q + '분위']), c.huff.quartile, q => { c.huff.quartile = q; renderRain(); dirty(); });
+  const poly = c.idf.kind === 'poly';
+  $('#idfLabel').textContent = poly ? '강우강도식 (전대수다항식 ln I = Σ cᵢ (ln t)ⁱ, t 시간)' : '강우강도식 (General형 I = a / (tⁿ + b), t 분)';
+  $('#idfSplitRow').hidden = poly;
   $('#idfSplit').value = c.idf.split || '';
   $('#idfSplit').oninput = e => { c.idf.split = e.target.value ? Number(e.target.value) : null; renderRain(); dirty(); };
-  const split = !!c.idf.split;
+  const split = !poly && !!c.idf.split;
   const t = $('#idfTable');
-  t.innerHTML = `<tr><th>T</th><th>a</th><th>b</th><th>n</th>${split ? '<th>장기 a</th><th>장기 b</th><th>장기 n</th>' : ''}</tr>`;
+  const cols = poly ? [0, 1, 2, 3, 4, 5, 6].map(i => ['short', i])
+    : [['short', 0], ['short', 1], ['short', 2], ...(split ? [['long', 0], ['long', 1], ['long', 2]] : [])];
+  t.innerHTML = '<tr><th>T</th>' + (poly ? [0, 1, 2, 3, 4, 5, 6].map(i => `<th>c${i}</th>`).join('')
+    : `<th>a</th><th>b</th><th>n</th>${split ? '<th>장기 a</th><th>장기 b</th><th>장기 n</th>' : ''}`) + '</tr>';
   all.forEach(T => {
     const r = c.idf.rows[T];
     const tr = document.createElement('tr');
     tr.innerHTML = `<td style="padding-left:8px;font:12px var(--num)">${T}</td>`;
-    [['short', 0], ['short', 1], ['short', 2], ...(split ? [['long', 0], ['long', 1], ['long', 2]] : [])].forEach(([p, i]) => {
+    if (poly) while (r.short.length < 7) r.short.push(0);
+    cols.forEach(([p, i]) => {
       const td = document.createElement('td');
       if (!r[p]) r[p] = [...r.short];
       td.appendChild(numInput(r[p][i], v => r[p][i] = v));
@@ -142,6 +150,7 @@ function renderBasin() {
     const del = card.querySelector('.del');
     if (del) del.onclick = () => { c.points.splice(k, 1); renderBasin(); dirty(); };
     check();
+    card.appendChild(lcSection(p, k));
     box.appendChild(card);
   });
   $('#btnAddPt').disabled = c.points.length >= 6;
@@ -161,6 +170,82 @@ function renderBasin() {
   $('#ttacChk').checked = !!c.ttac;
   $('#ttacChk').onchange = e => { c.ttac = e.target.checked; dirty(); };
   if (S.gis) renderGis();
+}
+
+// ---------------------------------------------------------------- 토지피복·토양군 → CN (지점 카드 안)
+// S.lc[k] = {rows: [{l2, A, B, C, D}], soil: {A..D: %}, source: 'wamis'|'manual', cover, file, area, shared: 다른 단계 경계 사용 여부}
+const SOILS = ['A', 'B', 'C', 'D'];
+const lcName = l2 => (S.cnTable.find(r => r.l2 === l2) || {name: String(l2)}).name;
+const lcTotal = r => SOILS.reduce((s, g) => s + (Number(r[g]) || 0), 0);
+
+function soilRatio(lc) {
+  if (lc.source === 'manual') {
+    const t = SOILS.reduce((s, g) => s + (Number(lc.soil[g]) || 0), 0) || 1;
+    return Object.fromEntries(SOILS.map(g => [g, (Number(lc.soil[g]) || 0) / t]));
+  }
+  return Object.fromEntries(SOILS.map(g => [g, (lc.soil[g] || 0) / 100]));
+}
+
+function lcSection(p, k) {
+  const div = document.createElement('div');
+  div.className = 'lc';
+  const lc = S.lc[k];
+  if (!lc) {
+    div.innerHTML = `<div class="lch"><span>토지피복·토양군</span><button class="link">직접 입력</button></div>
+      <div class="hint">도면 탭에서 'WAMIS 중첩'을 하면 자동으로 채워집니다.</div>`;
+    div.querySelector('button').onclick = () => {
+      S.lc[k] = {rows: [], soil: {A: 0, B: 0, C: 0, D: 100}, source: 'manual', cover: null, file: null, area: null, shared: false};
+      renderBasin();
+    };
+    return div;
+  }
+  const notes = [];
+  if (lc.source === 'wamis' && lc.cover != null) notes.push(`WAMIS ${esc(lc.file || '')} · 덮음 ${lc.cover.toFixed(1)} %`);
+  if (lc.source === 'manual') notes.push(lc.cover != null && lc.cover < 95
+    ? '<b>WAMIS 자료 범위 밖</b> — 토양군 비율과 개발전 피복을 직접 입력하세요' : '직접 입력');
+  if (lc.shared) notes.push('전후 동일 가정 (다른 단계 경계의 토양군 비율 사용)');
+  const ratio = soilRatio(lc);
+  const maxSoil = Math.max(...SOILS.map(g => ratio[g])) * 100;
+  const areas = Object.values(S.lc).filter(x => x.area).map(x => Math.round(x.area));
+  const warn = new Set(areas).size > 1 && maxSoil < 90
+    ? `단계별 유역 경계가 다르고 최대 토양군 비율이 ${maxSoil.toFixed(0)} % (< 90 %) — 단계마다 토양군 비율이 달라질 수 있으니 확인하세요` : '';
+  div.innerHTML = `<div class="lch"><span>토지피복·토양군</span><span>
+      <button class="link" data-a="cn">CN 계산 → 이 지점 CN</button> · <button class="link" data-a="clear">지우기</button></span></div>
+    <div class="hint">${notes.join(' · ')}</div>${warn ? `<div class="lcwarn">${warn}</div>` : ''}
+    <div class="soil">토양군 비율 (%) ${SOILS.map(g => lc.source === 'manual'
+      ? `${g} <input data-g="${g}" value="${lc.soil[g]}">` : `${g} ${(ratio[g] * 100).toFixed(1)}`).join(' ')}</div>
+    <div class="tbl-wrap"><table class="tbl"><tr><th>토지피복 (중분류)</th>${SOILS.map(g => `<th>${g} (㎡)</th>`).join('')}<th>합계 → 균등 배분</th><th></th></tr></table></div>
+    <div class="row"><button class="link" data-a="add">＋ 피복 추가</button><span class="hint">합계 칸을 고치면 위 토양군 비율로 나눕니다 (유역별·단계별 균등 배분)</span></div>
+    <div class="hint" data-cn></div>`;
+  const tb = div.querySelector('table');
+  lc.rows.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    const sel = `<select>${S.cnTable.map(t => `<option value="${t.l2}" ${t.l2 === r.l2 ? 'selected' : ''}>${t.l2} ${esc(t.name)}</option>`).join('')}</select>`;
+    tr.innerHTML = `<td style="padding-left:6px">${sel}</td>`;
+    SOILS.forEach(g => { const td = document.createElement('td'); td.appendChild(numInput(Math.round(r[g] * 10) / 10, v => { r[g] = v; }, '')); tr.appendChild(td); });
+    const tdSum = document.createElement('td');
+    tdSum.appendChild(numInput(Math.round(lcTotal(r) * 10) / 10, v => { SOILS.forEach(g => r[g] = v * ratio[g]); renderBasin(); }, ''));
+    tr.appendChild(tdSum);
+    const td = document.createElement('td');
+    td.innerHTML = '<button class="del" title="행 삭제">×</button>';
+    td.querySelector('button').onclick = () => { lc.rows.splice(i, 1); renderBasin(); };
+    tr.appendChild(td);
+    tr.querySelector('select').onchange = e => { r.l2 = Number(e.target.value); };
+    tb.appendChild(tr);
+  });
+  div.querySelectorAll('.soil input').forEach(inp => inp.oninput = () => { lc.soil[inp.dataset.g] = Number(inp.value) || 0; });
+  div.querySelector('[data-a=add]').onclick = () => { lc.rows.push({l2: 420, A: 0, B: 0, C: 0, D: 0}); renderBasin(); };
+  div.querySelector('[data-a=clear]').onclick = () => { delete S.lc[k]; renderBasin(); };
+  div.querySelector('[data-a=cn]').onclick = async () => {
+    const rows = lc.rows.flatMap(r => SOILS.map(g => ({l2: r.l2, hg: g, area: Number(r[g]) || 0})));
+    try {
+      const j = await api('/api/cn', {rows});
+      p.cn = j.cn;
+      renderBasin(); dirty();
+      status('ok', `${p.name} CN ${j.cn} (합성 CNⅡ→CNⅢ, 논은 CNⅡ 79 그대로) — HEC-1 을 다시 실행하세요`);
+    } catch (e) { div.querySelector('[data-cn]').textContent = e.message; }
+  };
+  return div;
 }
 
 function renderChan() {
@@ -222,7 +307,8 @@ async function api(url, body) {
 async function loadExample() {
   const ex = await api('/api/example');
   S.case = ex.case; S.section = ex.section;
-  S.result = null;
+  S.result = null; S.lc = {};
+  $('#stationSel').value = ''; $('#stationNote').hidden = true;
   $('#dash').hidden = true; $('#empty').hidden = false;
   placeMap();
   renderRain(); renderBasin(); renderChan();
@@ -619,15 +705,56 @@ function fitGis() {
   if (pts.length && S.mapA) S.mapA.fit(pts);
 }
 
-// 레이어 이름으로 용도 추정 (사용자가 바꿀 수 있음): '사업'·'구역'·'bound' -> 사업경계, 그 밖의 닫힌 폴리곤 -> 유역(모든 지점)
+// 레이어 이름으로 용도 추정 (사용자가 바꿀 수 있음): '사업'·'구역'·'bound' -> 사업경계,
+// '개발전'·'개발중'·'개발후' -> 그 이름의 지점, 그 밖의 닫힌 폴리곤 -> 유역(모든 지점)
 function guessUse(layers) {
   const use = {};
+  const pts = S.case.points;
   layers.forEach(l => {
+    const stage = ['개발전', '개발중', '개발후'].find(s => l.name.includes(s));
+    const k = stage ? pts.findIndex(p => p.name.includes(stage)) : -1;
     if (!l.polygons.length) use[l.name] = 'none';
     else if (/사업|구역|bound/i.test(l.name)) use[l.name] = 'project';
+    else if (k >= 0) use[l.name] = 'pt:' + k;
     else use[l.name] = 'all';
   });
   return use;
+}
+
+// 지점의 유역 경계: 그 지점에 연결된 폴리곤, 없으면 가까운 다음(없으면 이전) 지점 경계를 쓰고 shared 표시
+function stagePolys(k) {
+  const own = basinPolys(k);
+  if (own.length) return {polys: own, shared: false};
+  const n = S.case.points.length;
+  for (const j of [...Array(n).keys()].filter(j => j > k).concat([...Array(k).keys()].reverse())) {
+    const p = basinPolys(j);
+    if (p.length) return {polys: p, shared: true};
+  }
+  return {polys: [], shared: false};
+}
+
+async function runWamis() {
+  const msg = $('#wamisMsg');
+  const pts = S.case.points;
+  msg.textContent = 'WAMIS 중첩 중…';
+  const done = [];
+  try {
+    for (const [k, p] of pts.entries()) {
+      const {polys, shared} = stagePolys(k);
+      if (!polys.length) continue;
+      const j = await api('/api/wamis/overlay', {polygons: polys.map(q => q.coords)});
+      const byL2 = {};
+      j.rows.forEach(r => { (byL2[r.l2] = byL2[r.l2] || {l2: r.l2, A: 0, B: 0, C: 0, D: 0})[r.hg] += r.area; });
+      const tot = j.rows.reduce((s, r) => s + r.area, 0) || 1;
+      const soil = Object.fromEntries(SOILS.map(g => [g, j.rows.filter(r => r.hg === g).reduce((s, r) => s + r.area, 0) / tot * 100]));
+      S.lc[k] = j.in_range
+        ? {rows: Object.values(byL2), soil, source: 'wamis', cover: j.cover, file: j.file, area: j.area, shared}
+        : {rows: [], soil: {A: 0, B: 0, C: 0, D: 100}, source: 'manual', cover: j.cover, file: j.file, area: j.area, shared};
+      done.push(`${p.name} ${j.in_range ? '덮음 ' + j.cover.toFixed(1) + ' %' : 'WAMIS 자료 범위 밖(' + j.cover.toFixed(1) + ' %) → 직접 입력'}${shared ? ' (다른 단계 경계)' : ''}`);
+    }
+    msg.textContent = done.length ? done.join(' · ') + ' — 유역 탭 지점 카드에서 표를 확인·수정하고 CN 계산을 누르세요' : '유역 경계가 연결된 지점이 없습니다.';
+    renderBasin();
+  } catch (e) { msg.innerHTML = `<span style="color:var(--ng)">${esc(e.message)}</span>`; }
 }
 
 function renderGis() {
@@ -650,10 +777,10 @@ function renderGis() {
     drawMarkers();
   });
   $('#gisFillList').textContent = pts.map((p, k) => {
-    const a = basinPolys(k).reduce((s, q) => s + q.area_m2, 0);
+    const a = stagePolys(k).polys.reduce((s, q) => s + q.area_m2, 0);
     return a ? `${p.name}: ${(a / 1e6).toFixed(6)} ㎢ (현재 입력 ${p.area})` : `${p.name}: 연결된 유역 없음`;
   }).join('\n');
-  $('#btnGisFill').disabled = !pts.some((_, k) => basinPolys(k).length);
+  $('#btnGisFill').disabled = $('#btnWamis').disabled = !pts.some((_, k) => stagePolys(k).polys.length);
 }
 
 async function loadGis(file) {
@@ -703,10 +830,18 @@ async function initGis() {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && loadGis(e.dataTransfer.files[0]); };
+  $('#btnWamis').onclick = runWamis;
+  const st = await api('/api/wamis/status');
+  if (!st.available) $('#wamisMsg').textContent = 'WAMIS 자료 폴더가 없습니다 (wamis_dir.txt) — 지점 카드에서 토양군·피복을 직접 입력할 수 있습니다.';
+  $('#btnDemoGis').onclick = async () => {
+    const b = await fetch('/api/demo/boundary').then(r => r.blob());
+    $('#gisCrs').value = '5187';
+    loadGis(new File([b], 'demo_daegu.dxf'));
+  };
   $('#btnGisFill').onclick = () => {
     const done = [];
     S.case.points.forEach((p, k) => {
-      const a = basinPolys(k).reduce((s, q) => s + q.area_m2, 0);
+      const a = stagePolys(k).polys.reduce((s, q) => s + q.area_m2, 0);
       if (a) { p.area = Number((a / 1e6).toFixed(6)); done.push(`${p.name} ${p.area}`); }
     });
     renderBasin(); renderGis(); dirty();
@@ -725,5 +860,46 @@ $('#btnSave').onclick = () => {
 
 $('#btnRun').onclick = run;
 $('#btnExample').onclick = loadExample;
-loadExample().catch(e => status('err', '예제를 불러오지 못했습니다: ' + e.message));
+loadExample().catch(e => status('err', '예제를 불러오지 못했습니다: ' + e.message)).then(initAuto);
 initGis().catch(e => { $('#gisMsg').textContent = '좌표계 목록을 불러오지 못했습니다: ' + e.message; });
+
+// ---------------------------------------------------------------- 강우 자동 입력 (지역빈도 강우강도식·Huff)
+const STATION_EXTRA = {'포항': '포항은 과업(금회 산정) 확률강우량 대비 10~15 % 작게 나타납니다 (50년, 10~1440분 비교).'};
+
+function applyStation(name) {
+  const st = S.regional[name];
+  const c = S.case;
+  const periods = Object.keys(st['계수']).map(Number);
+  const rows = {};
+  periods.forEach(T => {
+    const k = st['계수'][T];
+    rows[T] = k.poly ? {short: [...k.poly]} : k.short ? {short: [...k.short], long: [...k.long]} : {short: [...k.abn]};
+  });
+  c.idf = {kind: st['채택'].startsWith('poly') ? 'poly' : 'general', split: st['구분기간'] || null, rows};
+  c.freqs = c.freqs.filter(T => periods.includes(T));
+  if (!c.freqs.length) c.freqs = periods;
+  if (!c.freqs.includes(c.base)) c.base = c.freqs.includes(50) ? 50 : c.freqs[c.freqs.length - 1];
+  c.huff = {quartile: S.regional._설명['Huff 기본 분위'] || 3, coeffs: [1, 2, 3, 4].map(q => [...st.Huff[q]])};
+  const note = $('#stationNote');
+  note.innerHTML = `<b>${esc(name)}</b> 지역빈도 (지역구분 ${st['지역구분']}) · 강우강도식 자동 선택: ${esc(st['채택 이름'])} · Huff ${c.huff.quartile}분위<br>`
+    + esc(S.regional._설명['안내']) + (STATION_EXTRA[name] ? '<br>' + esc(STATION_EXTRA[name]) : '');
+  note.hidden = false;
+  renderRain(); dirty();
+  status('ok', `${name} 지역빈도 강우를 넣었습니다 — HEC-1 을 실행하세요`);
+}
+
+async function initAuto() {
+  [S.regional, S.cnTable] = await Promise.all([api('/api/regional'), api('/api/cn/table')]);
+  const sel = $('#stationSel');
+  Object.keys(S.regional).filter(k => !k.startsWith('_')).forEach(n => {
+    const o = document.createElement('option');
+    o.value = n;
+    o.textContent = `${n} (지역빈도 · ${S.regional[n]['채택 이름']})`;
+    sel.appendChild(o);
+  });
+  sel.onchange = () => {
+    if (sel.value) applyStation(sel.value);
+    else { $('#stationNote').hidden = true; status('idle', '직접 입력: 강우강도식 계수와 Huff 계수를 금회 산정값으로 넣으세요'); }
+  };
+  renderBasin();
+}

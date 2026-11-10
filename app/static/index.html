@@ -33,12 +33,15 @@
     </nav>
     <div class="form">
       <section class="tab" id="tab-rain">
+        <div class="fld"><label>강우 자동 입력 (관측소 선택)</label>
+          <select id="stationSel"><option value="">직접 입력 (금회 산정값)</option></select>
+          <div id="stationNote" class="note" hidden></div></div>
         <div class="fld"><label>재현기간 (년)</label><div id="freqChips" class="chips"></div>
           <p class="hint">강우강도식 계수가 있는 빈도만 고를 수 있습니다. 많이 고를수록 실행이 길어집니다.</p></div>
         <div class="fld"><label>기준빈도</label><select id="baseFreq"></select></div>
         <div class="fld"><label>Huff 분위</label><div id="huffSeg" class="seg"></div></div>
-        <div class="fld"><label>강우강도식 (General형 I = a / (tⁿ + b), t 분)</label>
-          <div class="row2"><span class="hint">구분기간(분)</span><input id="idfSplit" type="number" step="60" class="num sm"></div>
+        <div class="fld"><label id="idfLabel">강우강도식 (General형 I = a / (tⁿ + b), t 분)</label>
+          <div class="row2" id="idfSplitRow"><span class="hint">구분기간(분)</span><input id="idfSplit" type="number" step="60" class="num sm"></div>
           <div class="tbl-wrap"><table class="tbl" id="idfTable"></table></div>
           <p class="hint">실무에서는 확률강우량·강우강도 산정 프로그램 결과를 넣는 값</p></div>
         <details class="fld"><summary>Huff 6차 회귀식 계수</summary><div class="tbl-wrap"><table class="tbl" id="huffTable"></table></div></details>
@@ -90,10 +93,14 @@
         <div class="fld"><label>좌표계 (DXF 는 직접 선택, SHP 는 .prj 사용)</label><select id="gisCrs"></select></div>
         <div id="gisMsg" class="hint"></div>
         <div class="fld" id="gisLayersBox" hidden><label>레이어 → 용도</label><div id="gisLayers" class="glayers"></div></div>
+        <button id="btnDemoGis" class="link">대구 시연 경계 불러오기 (가상 경계, EPSG:5187)</button>
         <div class="gfill" id="gisFillBox" hidden>
           <b>유역 면적 → 지점 A</b>
           <div id="gisFillList" class="mono"></div>
           <button id="btnGisFill" class="btn dark">면적을 지점 A 칸에 넣기</button>
+          <b>토지피복·토양군 (WAMIS 유출곡선지수 중첩)</b>
+          <div id="wamisMsg" class="hint"></div>
+          <button id="btnWamis" class="btn dark">WAMIS 중첩 → 지점별 피복·토양군 표</button>
         </div>
         <p class="hint">면적은 도면 좌표(m)에서 계산합니다. 폴리라인의 호(bulge) 구간도 반영합니다.</p>
         <div class="fld"><label>배경 지도</label>

@@ -31,7 +31,9 @@ def numbers(path, skip=('RUN DATE', 'ID ', 'BA', 'Basin name', 'Project')):
 
 def find_basin_dir(ref, basin):
     """실무 프로그램 형식 '01 Clark\\A 유역' 과 예전 과업 형식 '01 Clark_A 유역' 을 모두 찾는다"""
-    for p in (os.path.join(ref, '01 Clark', f'{basin} 유역'), os.path.join(ref, f'01 Clark_{basin} 유역')):
+    cands = [os.path.join(ref, '01 Clark', f'{basin} 유역'), os.path.join(ref, f'01 Clark_{basin} 유역')]
+    cands += sorted(glob.glob(os.path.join(ref, f'[0-9][0-9] {basin} 유역')))            # 예전 과업 형식 '01 A 유역'
+    for p in cands:
         if os.path.isfile(os.path.join(p, 'Final_output.DAT')):
             return p
     hits = [p for p in glob.glob(os.path.join(ref, '*Clark*', '')) + glob.glob(os.path.join(ref, '*'))
@@ -47,9 +49,10 @@ def coeff_numbers(path):
     with open(path, encoding='cp949', errors='replace') as f:
         L = [l.split('!')[0] for l in f.read().splitlines()]
     i = next(k for k, s in enumerate(L) if 'Huff' in s and '계수' in s)
-    vals = [float(x) for q in range(4) for x in L[i + 1 + q].split(',')]
+    tok = lambda s: [x for x in re.split(r'[,\s]+', s.strip()) if x]   # noqa: E731 - 쉼표·공백·탭
+    vals = [float(x) for q in range(4) for x in tok(L[i + 1 + q])]
     for s in L[i + 6:]:
-        t = s.split()
+        t = tok(s)
         if not (8 <= len(t) <= 9):
             break
         vals += [float(x) for x in t[:7]]

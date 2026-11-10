@@ -213,3 +213,14 @@ select,.txt,.num{border:1px solid var(--line);border-radius:6px;padding:7px 10px
 /* v5: Clark 제한조건 경고 */
 .warn{background:#FFF6E5;border:1px solid #F0C36D;border-radius:8px;padding:10px 14px;font-size:12px;color:#7A4B00}
 .warn ul{margin:4px 0 0;padding-left:18px}
+/* 자동 추정: 관측소 안내, 피복·토양군 표 */
+.note{margin-top:6px;padding:8px 10px;border-radius:6px;background:#FFF7E6;border:1px solid #F0D9A8;color:#6B4E16;font-size:11px;line-height:1.5}
+.lc{border-top:1px dashed var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.lc .lch{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--muted)}
+.lc .tbl select{border:0;font-size:12px;background:transparent;max-width:100px}
+.lc .tbl td.sum{font:12px var(--num);text-align:right;padding-right:6px;color:var(--muted)}
+.lc .soil{display:flex;gap:6px;flex-wrap:wrap;font:11px var(--num);color:var(--muted)}
+.lc .soil input{width:52px;font:11px var(--num);padding:2px 4px;border:1px solid var(--line);border-radius:4px}
+.lc .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.lc .lcwarn{font-size:11px;color:#8A4B00}
+.lc .tbl input{min-width:44px}.lc .tbl select{max-width:92px}
