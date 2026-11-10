@@ -224,3 +224,12 @@ select,.txt,.num{border:1px solid var(--line);border-radius:6px;padding:7px 10px
 .lc .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .lc .lcwarn{font-size:11px;color:#8A4B00}
 .lc .tbl input{min-width:44px}.lc .tbl select{max-width:92px}
+/* 피복·토양군 표: 패널 폭 안에 (가로 스크롤 없이) */
+.lc .tbl-wrap{overflow-x:visible}
+.lc .tbl{table-layout:fixed;width:100%}
+.lc .tbl th{font-size:10px;padding:5px 2px;text-align:center}
+.lc .tbl th:first-child{text-align:left;padding-left:4px}
+.lc .tbl td{padding:1px}
+.lc .tbl input{min-width:0;width:100%;padding:4px 2px;font-size:11px}
+.lc .tbl select{width:100%;max-width:none;font-size:11px;padding:0;text-overflow:ellipsis}
+.lc .tbl .del{padding:0 2px}

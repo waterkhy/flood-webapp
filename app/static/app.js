@@ -214,17 +214,19 @@ function lcSection(p, k) {
     <div class="hint">${notes.join(' · ')}</div>${warn ? `<div class="lcwarn">${warn}</div>` : ''}
     <div class="soil">토양군 비율 (%) ${SOILS.map(g => lc.source === 'manual'
       ? `${g} <input data-g="${g}" value="${lc.soil[g]}">` : `${g} ${(ratio[g] * 100).toFixed(1)}`).join(' ')}</div>
-    <div class="tbl-wrap"><table class="tbl"><tr><th>토지피복 (중분류)</th>${SOILS.map(g => `<th>${g} (㎡)</th>`).join('')}<th>합계 → 균등 배분</th><th></th></tr></table></div>
-    <div class="row"><button class="link" data-a="add">＋ 피복 추가</button><span class="hint">합계 칸을 고치면 위 토양군 비율로 나눕니다 (유역별·단계별 균등 배분)</span></div>
+    <div class="tbl-wrap"><table class="tbl"><colgroup><col style="width:30%">${SOILS.map(() => '<col style="width:13%">').join('')}<col style="width:15%"><col style="width:7%"></colgroup>
+      <tr><th>피복</th>${SOILS.map(g => `<th>${g}</th>`).join('')}<th>합계</th><th></th></tr></table></div>
+    <div class="hint">면적 ㎡ · 합계 칸을 고치면 토양군 비율로 균등 배분</div>
+    <div class="row"><button class="link" data-a="add">＋ 피복 추가</button></div>
     <div class="hint" data-cn></div>`;
   const tb = div.querySelector('table');
   lc.rows.forEach((r, i) => {
     const tr = document.createElement('tr');
-    const sel = `<select>${S.cnTable.map(t => `<option value="${t.l2}" ${t.l2 === r.l2 ? 'selected' : ''}>${t.l2} ${esc(t.name)}</option>`).join('')}</select>`;
+    const sel = `<select>${S.cnTable.map(t => `<option value="${t.l2}" ${t.l2 === r.l2 ? 'selected' : ''} title="${t.l2}">${esc(t.name)}</option>`).join('')}</select>`;
     tr.innerHTML = `<td style="padding-left:6px">${sel}</td>`;
-    SOILS.forEach(g => { const td = document.createElement('td'); td.appendChild(numInput(Math.round(r[g] * 10) / 10, v => { r[g] = v; }, '')); tr.appendChild(td); });
+    SOILS.forEach(g => { const td = document.createElement('td'); td.appendChild(numInput(Math.round(r[g]), v => { r[g] = v; }, '')); tr.appendChild(td); });
     const tdSum = document.createElement('td');
-    tdSum.appendChild(numInput(Math.round(lcTotal(r) * 10) / 10, v => { SOILS.forEach(g => r[g] = v * ratio[g]); renderBasin(); }, ''));
+    tdSum.appendChild(numInput(Math.round(lcTotal(r)), v => { SOILS.forEach(g => r[g] = v * ratio[g]); renderBasin(); }, ''));
     tr.appendChild(tdSum);
     const td = document.createElement('td');
     td.innerHTML = '<button class="del" title="행 삭제">×</button>';
