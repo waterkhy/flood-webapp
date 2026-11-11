@@ -19,7 +19,9 @@
   </div>
   <div class="hdr-actions">
     <div id="status" class="status idle"><span class="dot"></span><span id="statusText">입력 후 HEC-1 실행</span></div>
+    <select id="demoSel" class="btn" hidden><option value="">시연 사례 불러오기</option></select>
     <button id="btnExample" class="btn">예제 불러오기</button>
+    <button id="btnVal" class="btn">검증 결과</button>
   </div>
 </header>
 
@@ -124,6 +126,24 @@
       <p>왼쪽 입력을 확인하고 <b>HEC-1 실행</b>을 누르면 실무 프로그램(YR-Text → clark-scs → HEC-1 → result)을 그대로 실행해 결과를 보여 줍니다. 약 15초 걸립니다.</p>
     </div>
     <div id="preMapSlot"></div>
+    <div id="valView" hidden>
+      <div class="toolbar"><div><h2>검증 결과 · 과업 정답지 대비</h2>
+        <p class="cap">규칙 동결(rules-frozen) 이후 시험 사례 실행 · 사례ID·유역 순번만 표시 (과업명·위치 없음)</p></div></div>
+      <div class="kpis vk" id="valCards"></div>
+      <div class="card">
+        <div class="card-head"><h3>사례·유역별 개발후 첨두 오차</h3><span class="cap">합격 기준 ±20 % · 증가율 방향 일치 (정답지 증가율 5 % 미만은 방향 판정 제외)</span></div>
+        <div id="valPlot" class="plot tall"></div>
+      </div>
+      <div class="row vrow">
+        <div class="card flush"><div class="card-head pad"><h3>사례 단위 판정</h3><span class="cap">사례의 모든 유역이 합격이면 합격</span></div>
+          <table class="rtbl compact" id="valCases"></table></div>
+        <div class="card flush"><div class="card-head pad"><h3>불합격 · 제외 사유</h3></div>
+          <table class="rtbl compact" id="valFails"></table></div>
+      </div>
+      <div class="card flush" id="valDecompCard" hidden>
+        <div class="card-head pad"><h3>2단계 오차 분해 (관측소별 평균)</h3><span class="cap" id="valDecompCap"></span></div>
+        <table class="rtbl compact" id="valDecomp"></table></div>
+    </div>
     <div id="dash" hidden>
       <div class="toolbar">
         <div><h2 id="viewHead"></h2><p id="viewCap" class="cap"></p></div>
@@ -153,6 +173,11 @@
         <div id="map" class="map"></div>
         <div id="kmap" class="map" hidden></div>
         <p class="cap" id="mapCap">원 크기 = 첨두홍수량 · 선택한 빈도에 따라 바뀜 · 지도 © OpenStreetMap 기여자</p>
+      </div>
+      <div class="card flush" id="cmpCard" hidden>
+        <div class="card-head pad"><h3 id="cmpHead">과업 비교</h3><span class="cap" id="cmpCap"></span></div>
+        <table class="rtbl" id="cmpTable"></table>
+        <p class="cap pad" id="cmpFoot"></p>
       </div>
       <div class="card flush">
         <div class="card-head pad"><h3>빈도별 결과</h3><span class="cap" id="freqCap"></span></div>

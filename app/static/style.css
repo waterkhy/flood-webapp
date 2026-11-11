@@ -233,3 +233,19 @@ select,.txt,.num{border:1px solid var(--line);border-radius:6px;padding:7px 10px
 .lc .tbl input{min-width:0;width:100%;padding:4px 2px;font-size:11px}
 .lc .tbl select{width:100%;max-width:none;font-size:11px;padding:0;text-overflow:ellipsis}
 .lc .tbl .del{padding:0 2px}
+
+/* 검증 결과 · 과업 비교 */
+#valView{display:flex;flex-direction:column;gap:16px}
+#valView[hidden]{display:none}
+.kpis.vk{grid-template-columns:repeat(3,1fr)}
+.kpi .s b{color:var(--ink);font-weight:600}
+.cap.pad{padding:8px 20px 16px;margin:0}
+.rtbl td.l,.rtbl th.l{text-align:left;font-family:var(--ui)}
+.rtbl td.ng{color:var(--ng)}
+.rtbl tr.sub td{color:var(--muted)}
+#demoSel{max-width:260px}
+@media (max-width:900px){.kpis.vk{grid-template-columns:1fr}}
+.row.vrow{grid-template-columns:1fr}
+.rtbl.compact td:not(.l){white-space:nowrap}
+.rtbl.compact th,.rtbl.compact td{padding:8px 12px;vertical-align:top}
+.rtbl.compact td.l{font-size:12px;line-height:1.5}

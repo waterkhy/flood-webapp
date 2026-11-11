@@ -201,6 +201,7 @@ function lcSection(p, k) {
   }
   const notes = [];
   if (lc.source === 'wamis' && lc.cover != null) notes.push(`WAMIS ${esc(lc.file || '')} · 덮음 ${lc.cover.toFixed(1)} %`);
+  if (lc.source === 'plan') notes.push(`과업 토지이용계획 × WAMIS 토양군 비율 (${esc(lc.file || '')} · 덮음 ${lc.cover.toFixed(1)} %)`);
   if (lc.source === 'manual') notes.push(lc.cover != null && lc.cover < 95
     ? '<b>WAMIS 자료 범위 밖</b> — 토양군 비율과 개발전 피복을 직접 입력하세요' : '직접 입력');
   if (lc.shared) notes.push('전후 동일 가정 (다른 단계 경계의 토양군 비율 사용)');
@@ -309,7 +310,10 @@ async function api(url, body) {
 async function loadExample() {
   const ex = await api('/api/example');
   S.case = ex.case; S.section = ex.section;
-  S.result = null; S.lc = {};
+  S.result = null; S.lc = {}; S.demo = null;
+  if (S.valOn) showValidation(false);
+  $('#demoSel').value = '';
+  $('#empty h2').textContent = '예제 유역이 준비되어 있습니다';
   $('#stationSel').value = ''; $('#stationNote').hidden = true;
   $('#dash').hidden = true; $('#empty').hidden = false;
   placeMap();
@@ -333,7 +337,7 @@ async function run() {
   const tick = setInterval(() => status('busy', `HEC-1 실행 중 · ${((Date.now() - t0) / 1000).toFixed(0)}초 (빈도 ${S.case.freqs.length} × 24시간 파일)`), 500);
   try {
     const r = await api('/api/run', {case: S.case, section: S.section});
-    S.result = r; S.resultCase = clone(S.case); S.resultSection = clone(S.section);
+    S.result = r; S.resultCase = clone(S.case); S.resultSection = clone(S.section); S.resultDemo = S.demo;
     if (!r.freqs.includes(S.view.T)) S.view.T = r.base;
     if (S.view.k >= r.points.length) S.view.k = r.points.length - 1;
     if (S.view.k === 0 && r.points.length > 1 && !S.viewTouched) S.view.k = r.points.length - 1;
@@ -389,6 +393,7 @@ function renderDash() {
   renderSection(ch);
   renderFreqTable(r, k);
   renderScenarios();
+  renderCompare();
   if (S.gis) renderMap();
 }
 
@@ -744,6 +749,7 @@ async function runWamis() {
     for (const [k, p] of pts.entries()) {
       const {polys, shared} = stagePolys(k);
       if (!polys.length) continue;
+      if (S.lc[k] && S.lc[k].source === 'plan') { done.push(`${p.name} 개발 계획 토지이용 유지`); continue; }
       const j = await api('/api/wamis/overlay', {polygons: polys.map(q => q.coords)});
       const byL2 = {};
       j.rows.forEach(r => { (byL2[r.l2] = byL2[r.l2] || {l2: r.l2, A: 0, B: 0, C: 0, D: 0})[r.hg] += r.area; });
@@ -861,6 +867,8 @@ $('#btnSave').onclick = () => {
 };
 
 $('#btnRun').onclick = run;
+$('#btnVal').onclick = () => showValidation(!S.valOn);
+initDemo().catch(() => {});
 $('#btnExample').onclick = loadExample;
 loadExample().catch(e => status('err', '예제를 불러오지 못했습니다: ' + e.message)).then(initAuto);
 initGis().catch(e => { $('#gisMsg').textContent = '좌표계 목록을 불러오지 못했습니다: ' + e.message; });
@@ -904,4 +912,143 @@ async function initAuto() {
     else { $('#stationNote').hidden = true; status('idle', '직접 입력: 강우강도식 계수와 Huff 계수를 금회 산정값으로 넣으세요'); }
   };
   renderBasin();
+}
+
+// ---------------------------------------------------------------- 시연 사례 (실제 과업 자료, 로컬 설정 파일) · 과업 비교
+// 서버의 demo_dir.txt 가 가리키는 시연사례.json 이 있을 때만 메뉴가 보인다. 과업명·발주처·지번은 파일에도 화면에도 없다.
+async function initDemo() {
+  const st = await api('/api/demo/status');
+  if (!st.available) return;
+  const sel = $('#demoSel');
+  st.basins.forEach(b => { const o = document.createElement('option'); o.value = b; o.textContent = `${st.title} · ${b}`; sel.appendChild(o); });
+  sel.hidden = false;
+  sel.onchange = () => sel.value && loadDemo(sel.value).catch(e => status('err', '시연 사례를 불러오지 못했습니다: ' + e.message));
+}
+
+async function loadDemo(basin) {
+  const d = await api('/api/demo/case?basin=' + encodeURIComponent(basin));
+  if (!S.section) S.section = (await api('/api/example')).section;
+  if (S.valOn) await showValidation(false);
+  S.case = d.case; S.lc = d.lc; S.result = null; S.scenarios = [];
+  S.gis = d.gis; S.gisUse = guessUse(d.gis.layers); S.gisFile = null;
+  S.demo = {title: d.title, basin, ref: d.reference, note: d.note};
+  $('#gisName').textContent = `${d.title} · ${basin} 경계`;
+  $('#gisMsg').textContent = `${d.gis.crs} → 지도 좌표(WGS84)`;
+  $('#stationSel').value = d.station;
+  applyStation(d.station);
+  $('#dash').hidden = true; $('#empty').hidden = false;
+  $('#empty h2').textContent = `${d.title} · ${basin}이 준비되어 있습니다`;
+  renderBasin(); renderChan(); renderGis(); placeMap();
+  $('#btnSave').disabled = true;
+  status('ok', `${d.title} · ${basin} 준비됨 (대구 지역빈도 · WAMIS 피복·토양 · 과업 토지이용계획) — HEC-1 실행을 누르세요`);
+}
+
+function renderCompare() {
+  const card = $('#cmpCard');
+  const dm = S.resultDemo, r = S.result;
+  card.hidden = !dm;
+  if (!dm) return;
+  const T = S.view.T, Ts = String(T), ref = dm.ref.by_freq[Ts];
+  $('#cmpHead').textContent = `과업 비교 · ${dm.title} · ${dm.basin} · ${T}년`;
+  if (!ref) { $('#cmpTable').innerHTML = `<tr><td>과업 결과에 ${T}년 빈도가 없습니다</td></tr>`; return; }
+  $('#cmpCap').textContent = `과업 = 보고서 결과 (금회 산정 강우·과업 CN) · 앱 = 대구 지역빈도 강우·WAMIS 토양군 · Δt ${dm.ref.dt}분`;
+  const err = (a, b) => b ? (a - b) / b * 100 : null;
+  const rows = r.points.map((p, k) => {
+    const v = p.byT[Ts], q0 = ref.peak[k], [lo, hi] = ref.tie[k];
+    const e = err(v.peak, q0), okDur = v.dur >= lo && v.dur <= hi;
+    return `<tr><td>${esc(p.name)}</td><td>${fmt(dm.ref.cn[k])}</td><td>${fmt(S.resultCase.points[k].cn)}</td>
+      <td>${fmt(q0)}</td><td>${fmt(v.peak)}</td><td class="${e != null && Math.abs(e) > 20 ? 'ng' : ''}">${sgn(e)}</td>
+      <td>${lo === hi ? lo : lo + '~' + hi}분</td><td>${v.dur}분</td><td>${okDur ? '<span class="badge ok">안</span>' : '<span class="badge ng">밖</span>'}</td></tr>`;
+  });
+  const n = r.points.length - 1;
+  const incRef = err(ref.peak[n], ref.peak[0]), incApp = err(r.points[n].byT[Ts].peak, r.points[0].byT[Ts].peak);
+  const dir = Math.abs(incRef) < 5 ? '변화 미미 (방향 판정 제외)' : ((incRef > 0) === (incApp > 0) ? '방향 일치' : '방향 반대');
+  const dif = incRef != null && incApp != null ? (incApp - incRef >= 0 ? '+' : '') + (incApp - incRef).toFixed(1) + '%p' : '-';
+  $('#cmpTable').innerHTML = '<tr><th>지점</th><th>과업 CN</th><th>앱 CN</th><th>과업 첨두 (㎥/s)</th><th>앱 첨두 (㎥/s)</th><th>차이</th>'
+    + '<th>과업 임계지속기간</th><th>앱 임계지속기간</th><th>동률 범위</th></tr>' + rows.join('')
+    + `<tr class="sub"><td>증가율 (${esc(r.points[n].name)} / ${esc(r.points[0].name)})</td><td></td><td></td><td>${sgn(incRef)}</td><td>${sgn(incApp)}</td>`
+    + `<td>${dif}</td><td colspan="3" class="l">${dir}</td></tr>`;
+  $('#cmpFoot').textContent = '과업 값은 로컬 설정 파일(시연사례.json)에서 읽음 · 첨두는 소수 2자리 보고서 값끼리 비교 · '
+    + '참고 기준: 개발후 첨두 ±20 %, 증가율 방향 일치 · 시험·규칙에 쓰지 않은 추가 시연 1건 (검증 통계 제외)'
+    + (JSON.stringify(S.case) === JSON.stringify(S.resultCase) ? '' : ' · 입력을 바꾼 뒤 아직 실행하지 않았습니다');
+}
+
+// ---------------------------------------------------------------- 검증 결과 (validation/summary_anon.csv)
+async function showValidation(on) {
+  S.valOn = on;
+  $('#btnVal').textContent = on ? '← 계산 화면' : '검증 결과';
+  $('#valView').hidden = !on;
+  if (!on) {
+    $('#dash').hidden = !S.result; $('#empty').hidden = !!S.result;
+    placeMap();
+    return;
+  }
+  $('#dash').hidden = $('#empty').hidden = $('#mapCard').hidden = true;
+  if (!S.val) S.val = await api('/api/validation').catch(e => ({error: e.message}));
+  if (S.val.error) { $('#valCards').innerHTML = `<div class="kpi"><span class="s ng">${esc(S.val.error)}</span></div>`; return; }
+  renderValidation(S.val);
+}
+
+function renderValidation(V) {
+  const num = x => x === '' || x == null ? null : Number(x);
+  const rows = V.rows.map(r => Object.assign({}, r, {err: num(r.after_peak_err_pct), lab: `${r.case}-${r.basin_no}`}));
+  const test = rows.filter(r => r.group === '시험'), out = rows.filter(r => r.group !== '시험');
+  const caseJudge = rs => {
+    const by = {};
+    rs.forEach(r => (by[r.case] = by[r.case] || []).push(r.judge));
+    return Object.fromEntries(Object.entries(by).map(([c, js]) => [c, js.every(j => j === '제외') ? '제외'
+      : js.every(j => j === '합격' || j === '제외') ? '합격' : '불합격']));
+  };
+  const median = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? (b.length % 2 ? b[(b.length - 1) / 2] : (b[b.length / 2 - 1] + b[b.length / 2]) / 2) : null; };
+  const cnt = (a, f) => a.filter(f).length;
+  const card = stage => {
+    const rs = test.filter(r => r.stage === stage), run = rs.filter(r => r.judge !== '제외');
+    const cj = Object.values(caseJudge(rs)), errs = run.map(r => Math.abs(r.err));
+    return `<div class="kpi"><span class="lb">${stage} · ${stage === '1단계' ? '과업 강우 + 앱 규칙 (Tc·R·CN)' : '지역빈도 강우 + WAMIS 토양·피복'}</span>
+      <span class="v">${cnt(run, r => r.judge === '합격')}<small>/ ${run.length} 유역 합격</small></span>
+      <span class="s">사례 단위 <b>${cnt(cj, j => j === '합격')} / ${cnt(cj, j => j !== '제외')}</b> 합격 · 제외 ${rs.length - run.length} 유역</span>
+      <span class="s">|개발후 첨두 오차| 중앙값 <b>${fmt(median(errs), 1)} %</b> · 최대 ${fmt(Math.max(...errs), 1)} %</span>
+      <span class="s">증가율 방향 일치 ${cnt(run, r => r.direction === '일치')} · 반대 ${cnt(run, r => r.direction === '반대')} · 변화 미미 ${cnt(run, r => r.direction.startsWith('변화'))}
+        · 임계지속기간 동률 범위 안 ${cnt(run, r => r.crit_dur_in_tie_range === 'Y')} / ${run.length}</span></div>`;
+  };
+  const xs = out.filter(r => r.judge !== '제외');
+  $('#valCards').innerHTML = card('1단계') + card('2단계') +
+    `<div class="kpi"><span class="lb">범위 밖 시험 (통계 제외)</span>
+      <span class="v">${cnt(xs, r => r.judge === '합격')}<small>/ ${xs.length} 합격</small></span>
+      <span class="s">${[...new Set(out.map(r => r.case))].join(', ')} · 개발후 첨두 오차 ${xs.map(r => sgn(r.err)).join(' ')}</span>
+      <span class="s">시험 ${new Set(test.map(r => r.case)).size}건 ${new Set(test.map(r => r.lab)).size}개 유역 · 판정 기준은 결과를 보기 전에 정해 기록</span></div>`;
+  // 막대: 사례-유역별, 단계별
+  const labs = [...new Set(rows.map(r => r.lab))];
+  const tr = ['1단계', '2단계'].map((stage, i) => {
+    const m = Object.fromEntries(rows.filter(r => r.stage === stage && r.err != null).map(r => [r.lab, r]));
+    return {x: labs, y: labs.map(l => m[l] ? m[l].err : null), type: 'bar', name: stage,
+      marker: {color: labs.map(l => m[l] && m[l].judge === '불합격' ? '#C0392B' : (i ? COLORS[5] : COLORS[1]))},
+      customdata: labs.map(l => m[l] ? [m[l].station, m[l].judge, m[l].direction] : ['', '', '']),
+      hovertemplate: `${stage} %{x} (%{customdata[0]}) %{y:.1f} %% · %{customdata[1]} · 방향 %{customdata[2]}<extra></extra>`};
+  });
+  const line = y => ({type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: {color: '#C0392B', dash: 'dash', width: 1}});
+  Plotly.react('valPlot', tr, LAYOUT({barmode: 'group', hovermode: 'closest', shapes: [line(20), line(-20)],
+    xaxis: AX('사례-유역 (불합격 = 빨강, 빈 칸 = 2단계 제외, X = 범위 밖 시험)', {tickangle: -45}), yaxis: AX('개발후 첨두 오차 (%)', {zeroline: true}),
+    margin: {l: 52, r: 16, t: 28, b: 80}}), {displayModeBar: false, responsive: true});
+  // 사례 단위
+  const c1 = caseJudge(rows.filter(r => r.stage === '1단계')), c2 = caseJudge(rows.filter(r => r.stage === '2단계'));
+  const badge = j => j === '합격' ? '<span class="badge ok">합격</span>' : j === '불합격' ? '<span class="badge ng">불합격</span>' : '<span class="cap">제외</span>';
+  $('#valCases').innerHTML = '<tr><th>사례</th><th class="l">관측소</th><th>유역</th><th>1단계</th><th>2단계</th></tr>' + Object.keys(c1).map(c => {
+    const r0 = rows.find(r => r.case === c);
+    return `<tr><td>${c}${r0.group === '시험' ? '' : ' (범위 밖)'}</td><td class="l">${esc(r0.station)}</td><td>${new Set(rows.filter(r => r.case === c).map(r => r.lab)).size}</td><td>${badge(c1[c])}</td><td>${badge(c2[c])}</td></tr>`;
+  }).join('');
+  const fails = rows.filter(r => r.judge === '불합격');
+  const exc = {};
+  rows.filter(r => r.judge === '제외').forEach(r => { const k = `${r.case}|${r.stage}|${r.reason}`; (exc[k] = exc[k] || []).push(r.basin_no); });
+  $('#valFails').innerHTML = '<tr><th>사례-유역</th><th>단계</th><th>판정</th><th>개발후 오차</th><th class="l">사유</th></tr>' + fails.map(r =>
+    `<tr><td>${r.lab}</td><td>${r.stage}</td><td>${badge(r.judge)}</td><td>${sgn(r.err)}</td><td class="l">${esc([r.reason, r.note].filter(Boolean).join(' — '))}</td></tr>`).join('')
+    + Object.entries(exc).map(([k, ns]) => { const [c, st, why] = k.split('|');
+      return `<tr><td>${c} (${ns.length}개 유역)</td><td>${st}</td><td>${badge('제외')}</td><td>-</td><td class="l">${esc(why)}</td></tr>`; }).join('');
+  // 오차 분해
+  if (V.decomp && V.decomp.length) {
+    $('#valDecompCard').hidden = false;
+    $('#valDecompCap').textContent = '개발후 첨두 오차: 2단계 = 1단계 몫(규칙 Tc·R·CN) + 강우 기여 + 토양·피복 기여 · 두 요인을 하나씩 바꾼 추가 실행의 평균 · 관측소별 유역 평균';
+    $('#valDecomp').innerHTML = '<tr><th class="l">관측소</th><th>유역</th><th>1단계 오차</th><th>강우 기여</th><th>토양·피복 기여</th><th>2단계 오차</th><th>개발전 첨두: 토양·피복 기여</th><th class="l">비고</th></tr>'
+      + V.decomp.map(d => `<tr><td class="l">${esc(d.station)}</td><td>${d.n}</td><td>${sgn(num(d.stage1))}</td><td>${sgn(num(d.rain))}</td><td>${sgn(num(d.soil))}</td><td>${sgn(num(d.stage2))}</td><td>${sgn(num(d.before_soil))}</td><td class="l">${esc(d.note || '')}</td></tr>`).join('');
+  }
 }

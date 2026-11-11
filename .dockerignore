@@ -4,3 +4,6 @@ __pycache__
 .git
 kakao_key.txt
 *.bat
+
+demo_dir.txt
+wamis_dir.txt

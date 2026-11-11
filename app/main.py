@@ -242,3 +242,52 @@ def regional():
 @app.get('/api/demo/boundary')
 def demo_boundary():
     return FileResponse(os.path.join(ROOT, 'examples', 'demo_daegu.dxf'), filename='demo_daegu.dxf')
+
+
+# ---------------------------------------------------------------- 시연 사례 (실제 과업 자료, 로컬 전용) · 검증 결과
+DEMO_FILE = '시연사례.json'
+
+
+def demo_path():
+    """시연 사례 폴더: 환경변수 DEMO_DIR 또는 demo_dir.txt (저장소·배포 이미지에는 넣지 않음). 과업명·지번은 파일에 없다."""
+    d = os.environ.get('DEMO_DIR', '') or _key_file('demo_dir.txt')
+    p = os.path.join(d, DEMO_FILE) if d else ''
+    return p if p and os.path.isfile(p) else ''
+
+
+def _demo():
+    with open(demo_path(), encoding='utf-8') as f:
+        return json.load(f)
+
+
+@app.get('/api/demo/status')
+def demo_status():
+    if not demo_path():
+        return {'available': False}
+    d = _demo()
+    return {'available': True, 'title': d['title'], 'basins': list(d['basins'])}
+
+
+@app.get('/api/demo/case')
+def demo_case(basin: str):
+    if not demo_path():
+        raise HTTPException(404, '시연 사례 파일이 없습니다 (demo_dir.txt 또는 환경변수 DEMO_DIR).')
+    d = _demo()
+    if basin not in d['basins']:
+        raise HTTPException(404, f'시연 사례에 {basin} 이 없습니다.')
+    return dict(d['basins'][basin], title=d['title'], station=d['station'], note=d['note'], basin=basin)
+
+
+@app.get('/api/validation')
+def validation():
+    """저장소의 익명 요약표 (사례ID·유역 순번·관측소·오차 지표만)"""
+    import csv
+    out = {}
+    for key, name in (('rows', 'summary_anon.csv'), ('decomp', 'decomp_anon.csv')):
+        p = os.path.join(ROOT, 'validation', name)
+        if os.path.isfile(p):
+            with open(p, encoding='utf-8-sig') as f:
+                out[key] = list(csv.DictReader(f))
+    if 'rows' not in out:
+        raise HTTPException(404, '검증 요약표(validation/summary_anon.csv)가 없습니다.')
+    return out
