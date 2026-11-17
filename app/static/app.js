@@ -191,9 +191,10 @@ function lcSection(p, k) {
   div.className = 'lc';
   const lc = S.lc[k];
   if (!lc) {
-    div.innerHTML = `<div class="lch"><span>토지피복·토양군</span><button class="link">직접 입력</button></div>
+    div.innerHTML = `<div class="lch"><span>토지피복·토양군</span><span><button class="link" data-a="manual">직접 입력</button>${planLink(k)}</span></div>
       <div class="hint">도면 탭에서 'WAMIS 중첩'을 하면 자동으로 채워집니다.</div>`;
-    div.querySelector('button').onclick = () => {
+    bindPlan(div, k);
+    div.querySelector('[data-a=manual]').onclick = () => {
       S.lc[k] = {rows: [], soil: {A: 0, B: 0, C: 0, D: 100}, source: 'manual', cover: null, file: null, area: null, shared: false};
       renderBasin();
     };
@@ -211,7 +212,7 @@ function lcSection(p, k) {
   const warn = new Set(areas).size > 1 && maxSoil < 90
     ? `단계별 유역 경계가 다르고 최대 토양군 비율이 ${maxSoil.toFixed(0)} % (< 90 %) — 단계마다 토양군 비율이 달라질 수 있으니 확인하세요` : '';
   div.innerHTML = `<div class="lch"><span>토지피복·토양군</span><span>
-      <button class="link" data-a="cn">CN 계산 → 이 지점 CN</button> · <button class="link" data-a="clear">지우기</button></span></div>
+      <button class="link" data-a="cn">CN 계산 → 이 지점 CN</button> · <button class="link" data-a="clear">지우기</button>${planLink(k)}</span></div>
     <div class="hint">${notes.join(' · ')}</div>${warn ? `<div class="lcwarn">${warn}</div>` : ''}
     <div class="soil">토양군 비율 (%) ${SOILS.map(g => lc.source === 'manual'
       ? `${g} <input data-g="${g}" value="${lc.soil[g]}">` : `${g} ${(ratio[g] * 100).toFixed(1)}`).join(' ')}</div>
@@ -239,6 +240,7 @@ function lcSection(p, k) {
   div.querySelectorAll('.soil input').forEach(inp => inp.oninput = () => { lc.soil[inp.dataset.g] = Number(inp.value) || 0; });
   div.querySelector('[data-a=add]').onclick = () => { lc.rows.push({l2: 420, A: 0, B: 0, C: 0, D: 0}); renderBasin(); };
   div.querySelector('[data-a=clear]').onclick = () => { delete S.lc[k]; renderBasin(); };
+  bindPlan(div, k);
   div.querySelector('[data-a=cn]').onclick = async () => {
     const rows = lc.rows.flatMap(r => SOILS.map(g => ({l2: r.l2, hg: g, area: Number(r[g]) || 0})));
     try {
@@ -310,6 +312,7 @@ async function api(url, body) {
 async function loadExample() {
   const ex = await api('/api/example');
   S.case = ex.case; S.section = ex.section;
+  S.case.ttac = !!S.case.ttac;                 // 켰다 끈 뒤에도 같은 입력으로 보아 저장된 결과를 다시 씀
   S.result = null; S.lc = {}; S.demo = null;
   if (S.valOn) showValidation(false);
   $('#demoSel').value = '';
@@ -922,6 +925,8 @@ async function initDemo() {
   const sel = $('#demoSel');
   st.basins.forEach(b => { const o = document.createElement('option'); o.value = b; o.textContent = `${st.title} · ${b}`; sel.appendChild(o); });
   sel.hidden = false;
+  S.demoInfo = st;
+  if (S.case) renderBasin();
   sel.onchange = () => sel.value && loadDemo(sel.value).catch(e => status('err', '시연 사례를 불러오지 못했습니다: ' + e.message));
 }
 
@@ -1051,4 +1056,44 @@ function renderValidation(V) {
     $('#valDecomp').innerHTML = '<tr><th class="l">관측소</th><th>유역</th><th>1단계 오차</th><th>강우 기여</th><th>토양·피복 기여</th><th>2단계 오차</th><th>개발전 첨두: 토양·피복 기여</th><th class="l">비고</th></tr>'
       + V.decomp.map(d => `<tr><td class="l">${esc(d.station)}</td><td>${d.n}</td><td>${sgn(num(d.stage1))}</td><td>${sgn(num(d.rain))}</td><td>${sgn(num(d.soil))}</td><td>${sgn(num(d.stage2))}</td><td>${sgn(num(d.before_soil))}</td><td class="l">${esc(d.note || '')}</td></tr>`).join('');
   }
+}
+
+// ---------------------------------------------------------------- 과업 계획 토지이용 불러오기 (도면 업로드 시연용, 로컬 시연 파일이 있을 때만)
+// 개발중·개발후 지점의 계획 토지이용(과업 값)을 불러와, 지금 그 지점의 WAMIS 중첩 토양군 비율로 균등 배분한다 (2단계 규칙과 같음).
+const isPlanPoint = k => k > 0 && S.demoInfo && /개발중|개발후/.test(S.case.points[k].name);
+const planLink = k => isPlanPoint(k) ? ` · <button class="link" data-a="plan">과업 계획 토지이용 불러오기</button>` : '';
+
+function bindPlan(div, k) {
+  const b = div.querySelector('[data-a=plan]');
+  if (b) b.onclick = () => loadPlan(k).catch(e => status('err', '계획 토지이용을 불러오지 못했습니다: ' + e.message));
+}
+
+function demoBasinOfGis() {
+  const names = S.demoInfo.basins;
+  const keys = new Set();
+  (S.gis ? S.gis.layers : []).forEach(l => { const m = l.name.match(/([A-Z])\s*유역/); if (m) keys.add(m[1] + ' 유역'); });
+  const hit = names.filter(n => keys.has(n));
+  if (hit.length === 1) return hit[0];
+  if (S.demo && names.includes(S.demo.basin)) return S.demo.basin;
+  throw new Error('도면 레이어 이름에서 유역(A·B)을 찾지 못했습니다');
+}
+
+async function loadPlan(k) {
+  const basin = demoBasinOfGis();
+  const d = await api('/api/demo/case?basin=' + encodeURIComponent(basin));
+  const name = S.case.points[k].name;
+  const j = d.case.points.findIndex(p => p.name === name);
+  if (j < 0) throw new Error(`시연 파일에 ${name} 지점이 없습니다`);
+  const plan = d.lc[j], cur = S.lc[k];
+  const useCur = cur && cur.source === 'wamis';
+  const soil = useCur ? cur.soil : plan.soil;
+  const rows = plan.rows.map(r => {
+    const t = lcTotal(r);
+    return Object.assign({l2: r.l2}, Object.fromEntries(SOILS.map(g => [g, t * (soil[g] || 0) / 100])));
+  });
+  S.lc[k] = {rows, soil, source: 'plan', cover: useCur ? cur.cover : plan.cover, file: useCur ? cur.file : plan.file,
+             area: plan.area, shared: useCur ? cur.shared : plan.shared};
+  S.demo = {title: d.title, basin, ref: d.reference, note: d.note};
+  renderBasin(); dirty();
+  status('ok', `${name}: 과업 계획 토지이용 ${rows.length}종 × ${useCur ? '방금 중첩한' : '시연 파일의'} WAMIS 토양군 비율 — CN 계산을 누르세요`);
 }
