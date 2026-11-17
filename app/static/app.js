@@ -439,12 +439,12 @@ function plotCrit(r, T, k) {
   const p = r.points[k];
   const tc = p.tc_hr * 60, kk = p.k_hr * 60, tc0 = p.tc_raw_hr * 60;
   $('#clarkChecks').innerHTML = [
-    [`Tc ≥ 1.03Δt (${fmt(1.03 * r.dt, 1)}분)`, r.ttac ? `Tc ${fmt(tc0, 1)} + 10 = ${fmt(tc, 1)}분` : `Tc ${fmt(tc, 1)}분`, p.checks.tc],
+    [`Tc ≥ 1.03Δt (${fmt(1.03 * r.dt, 1)}분)`, r.ttac ? `T_tac = Tc ${fmt(tc0, 1)} + 10 = ${fmt(tc, 1)}분` : `Tc ${fmt(tc, 1)}분`, p.checks.tc],
     [`K ≥ 0.52Δt (${fmt(0.52 * r.dt, 1)}분)`, `K ${fmt(kk, 1)}분`, p.checks.k],
   ].map(([c, v, ok]) => `<div class="check"><span>${esc(p.name)} · 실무지침 Clark 제한조건 ${c}</span><span><b>${v}</b><span class="badge ${ok ? 'ok' : 'ng'}">${ok ? 'O.K' : 'N.G'}</span></span></div>`).join('')
     + `<div class="check"><span>유속 L/Tc</span><span><b>${fmt(p.velocity, 2)} m/s</b></span></div>`
-    + (!p.checks.tc && !r.ttac ? `<div class="check" style="color:var(--primary)">→ 유역 탭의 '시간-면적 곡선 도달시간 + 10분'(해설 (10)·(11))을 켜거나 계산간격을 줄이는 방법(해설 (3))이 지침의 대응입니다.</div>` : '')
-    + (r.ttac ? `<div class="check"><span>시간-면적 곡선 도달시간 Ttac = Tc + 10분 적용 (실무지침 Ⅲ-4.2.2 다. 해설 (10))</span></div>` : '');
+    + (!p.checks.tc && !r.ttac ? `<div class="check" style="color:var(--primary)">→ 유역 탭의 '조정 도달시간 T_tac 적용'(실무지침 Ⅲ-4.2.2 다. 해설 (10)·(11))을 켜거나 계산간격을 줄이는 방법(해설 (3))이 지침의 대응입니다.</div>` : '')
+    + (r.ttac ? `<div class="check"><span>조정 도달시간 T_tac = Tc + 10분 적용 (실무지침 Ⅲ-4.2.2 다. 해설 (10)·(11))</span></div>` : '');
 }
 
 function renderSection(ch) {
@@ -805,6 +805,7 @@ async function loadGis(file) {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || '서버 오류 ' + r.status);
     S.gis = j; S.gisUse = guessUse(j.layers); S.gisFile = file;
+    if (!S.result) $('#empty h2').textContent = '도면을 올렸습니다 · 면적·피복·CN·강우를 확인하고 HEC-1 을 실행하세요';
     $('#gisMsg').innerHTML = `${esc(j.crs)} → 지도 좌표(WGS84)` + (j.warn ? `<br><span style="color:var(--ng)">${esc(j.warn)}</span>` : '');
     renderGis(); placeMap(); fitGis();
   } catch (e) {
@@ -834,8 +835,12 @@ async function initGis() {
   };
   $('#mapEngine').onchange = e => { S.mapEngine = e.target.value; placeMap(); };
   const crs = await api('/api/gis/crs');
-  $('#gisCrs').innerHTML = Object.entries(crs).map(([k, v]) => `<option value="${k}" ${k === '5186' ? 'selected' : ''}>${v}</option>`).join('');
-  $('#gisCrs').onchange = () => { if (S.gisFile && S.gisFile.name.toLowerCase().endsWith('.dxf')) loadGis(S.gisFile); };
+  let savedCrs = '5187';                         // 기본 = 동부원점 (시연 도면), 마지막 선택을 기억
+  try { savedCrs = localStorage.getItem('gisCrs') || '5187'; } catch (er) { /* 저장소 막힘 */ }
+  if (!crs[savedCrs]) savedCrs = '5187';
+  $('#gisCrs').innerHTML = Object.entries(crs).map(([k, v]) => `<option value="${k}" ${k === savedCrs ? 'selected' : ''}>${v}</option>`).join('');
+  $('#gisCrs').onchange = () => {
+    try { localStorage.setItem('gisCrs', $('#gisCrs').value); } catch (er) { /* 저장소 막힘 */ } if (S.gisFile && S.gisFile.name.toLowerCase().endsWith('.dxf')) loadGis(S.gisFile); };
   $('#gisFile').onchange = e => e.target.files[0] && loadGis(e.target.files[0]);
   const drop = $('#gisDrop');
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
@@ -912,7 +917,7 @@ async function initAuto() {
   });
   sel.onchange = () => {
     if (sel.value) applyStation(sel.value);
-    else { $('#stationNote').hidden = true; status('idle', '직접 입력: 강우강도식 계수와 Huff 계수를 금회 산정값으로 넣으세요'); }
+    else { $('#stationNote').hidden = true; status('idle', '직접 입력: 강우강도식 계수와 Huff 계수를 금회 산정값으로 넣으세요'); taskRainOption(); }
   };
   renderBasin();
 }
@@ -1019,7 +1024,7 @@ function renderValidation(V) {
   const xs = out.filter(r => r.judge !== '제외');
   $('#valCards').innerHTML = card('1단계') + card('2단계') +
     `<div class="kpi"><span class="lb">범위 밖 시험 (통계 제외)</span>
-      <span class="v">${cnt(xs, r => r.judge === '합격')}<small>/ ${xs.length} 합격</small></span>
+      <span class="v">${new Set(xs.filter(r => r.judge === '합격').map(r => r.lab)).size}<small>/ ${new Set(xs.map(r => r.lab)).size} 유역 합격 (1·2단계 ${cnt(xs, r => r.judge === '합격')} / ${xs.length})</small></span>
       <span class="s">${[...new Set(out.map(r => r.case))].join(', ')} · 개발후 첨두 오차 ${xs.map(r => sgn(r.err)).join(' ')}</span>
       <span class="s">시험 ${new Set(test.map(r => r.case)).size}건 ${new Set(test.map(r => r.lab)).size}개 유역 · 판정 기준은 결과를 보기 전에 정해 기록</span></div>`;
   // 막대: 사례-유역별, 단계별
@@ -1096,4 +1101,23 @@ async function loadPlan(k) {
   S.demo = {title: d.title, basin, ref: d.reference, note: d.note};
   renderBasin(); dirty();
   status('ok', `${name}: 과업 계획 토지이용 ${rows.length}종 × ${useCur ? '방금 중첩한' : '시연 파일의'} WAMIS 토양군 비율 — CN 계산을 누르세요`);
+}
+
+// 시연 사례: '직접 입력'을 고르면 과업 금회 산정 강우강도식·Huff 를 한 번에 채우는 버튼 (로컬 시연 파일의 값)
+function taskRainOption() {
+  const rain = S.demo && S.demo.ref && S.demo.ref.rain;
+  if (!rain) return;
+  const note = $('#stationNote');
+  note.innerHTML = `<b>직접 입력</b> · ${esc(S.demo.title)} ${esc(S.demo.basin)} — <button class="link" id="btnTaskRain">과업 금회 산정 강우 넣기</button>`;
+  note.hidden = false;
+  $('#btnTaskRain').onclick = () => {
+    const c = S.case;
+    c.idf = clone(rain.idf); c.huff = clone(rain.huff);
+    const periods = Object.keys(c.idf.rows).map(Number);
+    c.freqs = rain.freqs.filter(T => periods.includes(T));
+    if (!c.freqs.includes(c.base)) c.base = c.freqs.includes(rain.base) ? rain.base : c.freqs[c.freqs.length - 1];
+    note.innerHTML = `<b>직접 입력</b> · 과업 금회 산정 강우 (${c.idf.kind === 'poly' ? '전대수다항식' : 'General형'} · Huff ${c.huff.quartile}분위) — 시연 파일의 값`;
+    renderRain(); dirty();
+    status('ok', '과업 금회 산정 강우를 넣었습니다 — HEC-1 을 실행하세요');
+  };
 }

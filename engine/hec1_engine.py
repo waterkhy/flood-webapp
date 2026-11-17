@@ -532,7 +532,7 @@ def summarize(cfg, res, uc, hydro, rain, sec, uc_raw=None):
                   'k': kk is not None and kk * 60 >= CLARK_K_MIN * dt}
         # 실무지침 p.146 Clark 제한조건 - 계산은 그대로 하고 경고만 남긴다 (2026-11-07 사용자 결정)
         if not checks['tc']:
-            hint = ' 또는 '.join(x for x, on in (('Δt 5분', dt > 5), ('도달시간+10분 옵션', not cfg['ttac'])) if on)
+            hint = ' 또는 '.join(x for x, on in (('Δt 5분', dt > 5), ('조정 도달시간 T_tac 적용', not cfg['ttac'])) if on)
             warnings.append(f'{p["name"]}: Tc {tc * 60:.1f}분 < 1.03Δt ({CLARK_TC_MIN * dt:.1f}분) - Clark 제한조건 미충족'
                             + (f' ({hint} 검토)' if hint else ''))
         if not checks['k']:
