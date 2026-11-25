@@ -46,13 +46,11 @@ def _section(sec):
         s = {'shape': sec['shape'], 'n': float(sec['n']), 'slope': float(sec['slope'])}
         if s['shape'] == 'circ':
             s['diameter'] = float(sec['diameter'])
-            s['depth_ratio'] = float(sec.get('depth_ratio') or 0.8)
         else:
             s['width'] = float(sec['width'])
             s['height'] = float(sec['height'])
             s['side'] = float(sec.get('side') or 0)
-            s['freeboard_mode'] = sec.get('freeboard_mode', 'kds')
-            s['freeboard'] = float(sec.get('freeboard') or 0)
+        # 예전 입력의 허용 수심비·여유고(depth_ratio·freeboard_mode·freeboard)는 판정에 쓰지 않으므로 읽지 않는다 (있어도 오류 없음)
     except (KeyError, TypeError, ValueError) as e:
         raise HTTPException(400, f'수로 단면 입력 오류: {e}')
     if s['n'] <= 0 or s['slope'] <= 0:

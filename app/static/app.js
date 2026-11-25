@@ -256,7 +256,7 @@ function lcSection(p, k) {
 function renderChan() {
   const s = S.section;
   seg($('#shapeSeg'), [['rect', '직사각형'], ['trap', '사다리꼴'], ['circ', '원형관']], s.shape, v => { s.shape = v; renderChan(); chanChanged(); });
-  const dims = s.shape === 'circ' ? [['diameter', '관경 D (m)'], ['depth_ratio', '허용 수심비 (h/D)']]
+  const dims = s.shape === 'circ' ? [['diameter', '관경 D (m)']]
     : s.shape === 'trap' ? [['width', '바닥폭 b (m)'], ['height', '높이 H (m)'], ['side', '측벽경사 1:m']]
     : [['width', '폭 b (m)'], ['height', '높이 H (m)']];
   const box = $('#chanDims');
@@ -273,12 +273,6 @@ function renderChan() {
     $(id).value = s[k];
     $(id).oninput = e => { s[k] = Number(e.target.value); chanChanged(); };
   }
-  $('#fbBox').style.display = s.shape === 'circ' ? 'none' : '';
-  $('#fbMode').value = s.freeboard_mode;
-  $('#fbMode').onchange = e => { s.freeboard_mode = e.target.value; renderChan(); chanChanged(); };
-  $('#fbVal').value = s.freeboard;
-  $('#fbVal').disabled = s.freeboard_mode !== 'manual';
-  $('#fbVal').oninput = e => { s.freeboard = Number(e.target.value); chanChanged(); };
 }
 
 // HEC-1 입력이 바뀌면 실행 버튼 강조 (수로만 바뀌면 통수능만 즉시 재계산)
@@ -380,8 +374,8 @@ function renderDash() {
     ['임계지속기간', v.dur, '분', k ? `${b.name} ${v0.dur}분` : `${r.dt}분 간격 검토`, ''],
     ['첨두 발생', v.tpeak, '분', k ? `${b.name} ${v0.tpeak}분` + (v.tpeak < v0.tpeak ? ` · ${v0.tpeak - v.tpeak}분 빨라짐` : '') : '임계지속기간 강우 시작 기준', k && v.tpeak < v0.tpeak ? 'up' : ''],
     ['비홍수량', fmt(v.specific, 1), '㎥/s/㎢', `적정범위 ${lo}~${hi} ${inRange ? '이내' : '밖'}`, inRange ? '' : 'ng', inRange ? '' : 'ng'],
-    ['통수능 수심', ch ? fmt(ch.depth, 3) : '-', 'm', ch ? `허용 ${fmt(ch.allow_depth)} m` + (ch.freeboard != null ? ` (여유고 ${fmt(ch.freeboard)})` : ` (${ch.criterion})`) : '', ''],
-    ['통수능 판정', ch ? (ch.ok ? 'O.K' : 'N.G') : '-', '', ch ? (ch.depth == null ? ch.note : `Q/Qa = ${fmt(ch.ratio)} · ${ch.regime} Fr ${fmt(ch.froude)}`) : '', ch && !ch.ok ? 'ng' : '', ch ? (ch.ok ? 'ok' : 'ng') : ''],
+    ['통수능 (0.8 × Q만수)', ch ? fmt(ch.capacity) : '-', '㎥/s', ch ? `Q만수 ${fmt(ch.capacity_full)} ㎥/s (${ch.shape === 'circ' ? '만관' : '단면 높이'})` : '', ''],
+    ['통수능 판정', ch ? (ch.ok ? 'O.K' : 'N.G') : '-', '', ch ? `Q / (0.8 × Q만수) = ${fmt(ch.ratio)}` + (ch.depth == null ? ` · ${ch.note}` : ` · 수심 ${fmt(ch.depth, 3)} m`) : '', ch && !ch.ok ? 'ng' : '', ch ? (ch.ok ? 'ok' : 'ng') : ''],
   ];
   // 실무지침 p.146 Clark 제한조건 미충족은 계산을 멈추지 않고 경고로 보여 준다
   const w = r.warnings || [];
@@ -474,15 +468,18 @@ function renderSection(ch) {
       <line x1="${X(-halfAt(ch.depth))}" x2="${X(halfAt(ch.depth))}" y1="${Y(ch.depth)}" y2="${Y(ch.depth)}" stroke="#1F5FAE" stroke-width="2"/>
       <text x="${W / 2}" y="${Y(ch.depth) - 6}" text-anchor="middle" font-family="IBM Plex Mono" font-size="11" fill="#1F5FAE">h = ${fmt(ch.depth, 3)} m</text>`;
   }
-  const ay = Y(ch.allow_depth);
-  const allow = `<line x1="${pad / 2}" x2="${W - pad / 2}" y1="${ay}" y2="${ay}" stroke="#C0392B" stroke-dasharray="4 3"/>
-    <text x="${pad / 2 + 2}" y="${ay - 5}" font-size="10" fill="#C0392B">허용 ${fmt(ch.allow_depth)} m</text>`;
+  // 통수능 Qc(0.8 × Q만수)가 흐를 때의 등류수심을 점선으로 표시
+  const allow = ch.cap_depth == null ? '' : (() => {
+    const ay = Y(ch.cap_depth);
+    return `<line x1="${pad / 2}" x2="${W - pad / 2}" y1="${ay}" y2="${ay}" stroke="#C0392B" stroke-dasharray="4 3"/>
+    <text x="${pad / 2 + 2}" y="${ay - 5}" font-size="10" fill="#C0392B">0.8·Q만수 수심 ${fmt(ch.cap_depth, 3)} m</text>`;
+  })();
   $('#secSvg').innerHTML = `<svg viewBox="0 0 ${W} ${Hp}" width="100%">${water}${wall}${allow}</svg>`;
   const rows = [
     ['설계홍수량 Q', `${fmt(ch.Q)} ㎥/s`], ['등류수심 h', ch.depth == null ? '월류' : `${fmt(ch.depth, 3)} m`],
-    ['유속 V', `${fmt(ch.velocity)} m/s`], ['Froude 수', ch.froude == null ? '-' : `${fmt(ch.froude)} (${ch.regime})`],
-    [ch.freeboard != null ? `여유고 (${ch.criterion})` : '허용 수심', ch.freeboard != null ? `${fmt(ch.freeboard)} m` : ch.criterion],
-    ['허용수심 통수능 Qa', `${fmt(ch.capacity)} ㎥/s`], ['만수 통수능', `${fmt(ch.capacity_full)} ㎥/s`], ['Q / Qa', fmt(ch.ratio)],
+    ['유속 V', ch.velocity == null ? '-' : `${fmt(ch.velocity)} m/s`], ['Froude 수', ch.froude == null ? '-' : `${fmt(ch.froude)} (${ch.regime})`],
+    [`Q만수 (${s.shape === 'circ' ? '만관' : '단면 높이'})`, `${fmt(ch.capacity_full)} ㎥/s`],
+    ['통수능 0.8 × Q만수', `${fmt(ch.capacity)} ㎥/s`], ['Q / (0.8 × Q만수)', fmt(ch.ratio)],
   ];
   $('#secStats').innerHTML = rows.map(([a, b]) => `<div><span>${esc(a)}</span><b>${b}</b></div>`).join('');
 }
@@ -507,14 +504,14 @@ function scRow(name, r, T, del) {
   if (!a) return `<tr><td>${esc(name)}</td><td colspan="7" style="text-align:left">${T}년 빈도 결과 없음</td><td>${del}</td></tr>`;
   const ch = r.channel ? r.channel[r.points[n - 1].name][Ts] : null;
   return `<tr><td>${esc(name)}</td><td>${fmt(a.peak)}</td><td>${fmt(z.peak)}</td><td>${n > 1 ? sgn(pct(z.peak, a.peak)) : '-'}</td>` +
-    `<td>${z.dur}분</td><td>${ch ? fmt(ch.depth, 3) : '-'}</td><td>${ch ? fmt(ch.allow_depth) : '-'}</td>` +
+    `<td>${z.dur}분</td><td>${ch ? fmt(ch.capacity) : '-'}</td><td>${ch ? fmt(ch.ratio) : '-'}</td>` +
     `<td>${ch ? `<span class="badge ${ch.ok ? 'ok' : 'ng'}">${ch.ok ? 'O.K' : 'N.G'}</span>` : '-'}</td><td>${del}</td></tr>`;
 }
 
 function renderScenarios() {
   const T = S.view.T;
   $('#scHead').textContent = `시나리오 비교 · ${T}년 빈도`;
-  const head = '<tr><th>시나리오</th><th>Qp 첫 지점</th><th>Qp 마지막 지점</th><th>증가율</th><th>임계지속</th><th>수심 h</th><th>허용수심</th><th>판정</th><th></th></tr>';
+  const head = '<tr><th>시나리오</th><th>Qp 첫 지점</th><th>Qp 마지막 지점</th><th>증가율</th><th>임계지속</th><th>통수능 0.8·Q만수</th><th>Q / 통수능</th><th>판정</th><th></th></tr>';
   const rows = [scRow('현재 결과', S.result, T, '')].concat(S.scenarios.map((s, i) =>
     scRow(s.name, s.result, T, `<button class="del" data-i="${i}" title="시나리오 삭제">×</button>`)));
   $('#scTable').innerHTML = head + rows.join('');

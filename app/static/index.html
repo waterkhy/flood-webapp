@@ -28,10 +28,10 @@
 <div class="body">
   <aside class="panel">
     <nav class="tabs">
+      <button data-tab="gis" class="on">도면</button>
+      <button data-tab="basin">유역</button>
       <button data-tab="rain">강우</button>
-      <button data-tab="basin" class="on">유역</button>
       <button data-tab="chan">수로</button>
-      <button data-tab="gis">도면</button>
     </nav>
     <div class="form">
       <section class="tab" id="tab-rain">
@@ -49,7 +49,7 @@
         <details class="fld"><summary>Huff 6차 회귀식 계수</summary><div class="tbl-wrap"><table class="tbl" id="huffTable"></table></div></details>
       </section>
 
-      <section class="tab on" id="tab-basin">
+      <section class="tab" id="tab-basin">
         <div class="fld"><label>산정 지점</label>
           <p class="hint">첫 지점이 비교 기준(개발전). 실무에서는 등가경사·CN 산정 프로그램 결과값</p>
           <div id="ptCards" class="pcards"></div>
@@ -79,14 +79,12 @@
           <div><label>조도계수 n</label><input id="chN" type="number" step="0.001" class="num"></div>
           <div><label>수로경사 S</label><input id="chS" type="number" step="0.001" class="num"></div>
         </div>
-        <div class="fld" id="fbBox"><label>여유고 기준</label>
-          <select id="fbMode"><option value="kds">소하천설계기준 4.2.1 (Q·높이로 자동)</option><option value="manual">직접 입력</option></select>
-          <div class="row2"><span class="hint">여유고 (m)</span><input id="fbVal" type="number" step="0.05" class="num sm"></div>
-          <p class="hint">KDS 00 12 00:2025 &lt;표 4.2-1&gt;: Q&lt;200 0.6m, 200~500 0.8m, Q≤50이고 높이≤1.0m면 0.3m</p></div>
+        <div class="fld"><label>통수능 판정</label>
+          <p class="hint">통수능 = 0.8 × Q만수 (Q만수 = 관은 만관, 수로는 단면 높이까지 찼을 때의 Manning 통수량). 첨두홍수량 Q ≤ 0.8 × Q만수 이면 O.K</p></div>
         <p class="hint">수로를 바꾸면 HEC-1을 다시 돌리지 않고 통수능만 즉시 다시 계산합니다.</p>
       </section>
 
-      <section class="tab" id="tab-gis">
+      <section class="tab on" id="tab-gis">
         <label class="drop" id="gisDrop">
           <input type="file" id="gisFile" accept=".dxf,.zip" hidden>
           <b id="gisName">도면 파일 선택 (또는 여기로 끌어 놓기)</b>

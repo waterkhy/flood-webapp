@@ -3,17 +3,16 @@
     Q = (1/n) · A · R^(2/3) · S^(1/2),  R = A/P,  Fr = V / √(g·A/T)
 
 단면: 직사각형(rect), 사다리꼴(trap, 측벽경사 1:m), 원형관(circ)
-판정
-  - 개수로(사각·사다리꼴): 등류수심 + 여유고 ≤ 단면 높이
-      여유고 기준 'kds' = 소하천설계기준 KDS 00 12 00:2025 4.2.1 <표 4.2-1>
-        계획홍수량 200㎥/s 미만 0.6m, 200~500㎥/s 0.8m,
-        50㎥/s 이하이고 제방고(단면 높이) 1.0m 이하면 0.3m
-      'manual' = 사용자가 정한 여유고(m)
-  - 원형관: 등류수심 ≤ 허용 수심비 × 관경 (허용 수심비는 사용자 입력, 기본 0.8 - 내가 정한 기본값)
+판정 (2026-11-25 사용자 결정, 이전의 허용수심·여유고 판정을 대신함)
+  통수능 Qc = CAP_RATIO(0.8) × Q만수
+    Q만수 = 단면이 가득 찼을 때의 Manning 통수량 (원형관 = 만관 y = D, 개수로 = 단면 높이 y = H)
+  첨두홍수량 Q ≤ Qc 이면 O.K, 넘으면 N.G
+  등류수심·유속·Froude 수는 참고로 함께 계산한다.
 """
 import math
 
 G = 9.81
+CAP_RATIO = 0.8          # 통수능 = 0.8 × Q만수 (사용자 결정 기준)
 
 
 def geometry(sec, y):
@@ -74,39 +73,32 @@ def normal_depth(sec, Q):
     return (lo + hi) / 2
 
 
-def kds_freeboard(Q, height):
-    """소하천설계기준 KDS 00 12 00:2025 4.2.1 <표 4.2-1>, (3)"""
-    if Q <= 50 and height <= 1.0:
-        return 0.3
-    return 0.6 if Q < 200 else 0.8
+def full_discharge(sec):
+    """Q만수: 원형관은 만관(y = D), 개수로는 단면 높이(y = H)까지 찼을 때의 Manning 통수량"""
+    return discharge(sec, depth_max(sec))
 
 
 def check(sec, Q):
-    """설계홍수량 Q 에 대한 통수능 검토 결과 dict"""
+    """설계홍수량 Q 에 대한 통수능 검토 결과 dict. 판정: Q ≤ 0.8 × Q만수"""
     H = depth_max(sec)
+    q_full = full_discharge(sec)
+    cap = CAP_RATIO * q_full
+    res = {'Q': Q, 'shape': sec['shape'], 'H': H, 'cap_ratio': CAP_RATIO,
+           'capacity_full': round(q_full, 3),       # Q만수
+           'capacity': round(cap, 3),               # 통수능 = 0.8 × Q만수
+           'ratio': round(Q / cap, 3) if cap else None,
+           'ok': bool(cap) and Q <= cap + 1e-9,
+           'criterion': f'Q ≤ {CAP_RATIO:g} × Q만수' + (' (만관)' if sec['shape'] == 'circ' else ' (단면 높이)')}
+    yc = normal_depth(sec, cap) if cap else None
+    res['cap_depth'] = round(yc, 3) if yc is not None else None     # 통수능 Qc 가 흐를 때의 등류수심 (그림용)
     y = normal_depth(sec, Q)
-    res = {'Q': Q, 'shape': sec['shape'], 'H': H, 'capacity_full': round(capacity(sec), 3)}
-    if sec['shape'] == 'circ':
-        ratio = float(sec.get('depth_ratio') or 0.8)
-        allow_y = ratio * H
-        res.update(criterion=f'수심 ≤ {ratio:g}D', freeboard=None, allow_depth=round(allow_y, 3))
-    else:
-        mode = sec.get('freeboard_mode', 'kds')
-        fb = kds_freeboard(Q, H) if mode == 'kds' else float(sec.get('freeboard') or 0)
-        allow_y = max(H - fb, 0.0)
-        res.update(criterion='소하천설계기준 4.2.1' if mode == 'kds' else '사용자 여유고',
-                   freeboard=fb, allow_depth=round(allow_y, 3))
-    cap = capacity(sec, allow_y) if allow_y > 0 else 0.0
-    res['capacity'] = round(cap, 3)                 # 여유고(허용 수심) 확보 시 통수능
     if y is None:
-        res.update(depth=None, velocity=None, froude=None, ok=False, ratio=None,
-                   note='단면 높이 안에서 흐를 수 없음 (월류)')
+        res.update(depth=None, velocity=None, froude=None, regime='', note='단면 높이 안에서 흐를 수 없음 (월류)')
         return res
     A, _P, T = geometry(sec, y)
     V = Q / A if A else 0.0
     Fr = V / math.sqrt(G * A / T) if A and T else 0.0
     res.update(depth=round(y, 3), velocity=round(V, 3), froude=round(Fr, 3),
-               ratio=round(Q / cap, 3) if cap else None, ok=y <= allow_y + 1e-9,
                regime='사류' if Fr > 1 else '상류', note='')
     return res
 
